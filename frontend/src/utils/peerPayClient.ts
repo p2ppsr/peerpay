@@ -1,4 +1,4 @@
-import { PeerPayClient } from '@bsv/message-box-client'
+import { CompatiblePeerPayClient } from './CompatiblePeerPayClient'
 import BabbageGo from '@babbage/go'
 import constants from './constants'
 import { WalletClient } from '@bsv/sdk'
@@ -10,7 +10,7 @@ const babbageGo = new BabbageGo(withPortableCreateActionResults(new WalletClient
   }
 })
 
-const peerPayClient = new PeerPayClient({
+const peerPayClient = new CompatiblePeerPayClient({
   messageBoxHost: constants.messageboxURL,
   walletClient: babbageGo,
   enableLogging: false

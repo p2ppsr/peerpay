@@ -9,7 +9,7 @@ import App from './App'
 const client = vi.hoisted(() => ({
   listIncomingPayments: vi.fn(), init: vi.fn(), getIdentityKey: vi.fn(),
   listenForLivePayments: vi.fn(), initializeConnection: vi.fn(), disconnectWebSocket: vi.fn(),
-  acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn(), onLiveStatus: vi.fn()
+  acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn(), onLiveStatus: vi.fn(), joinRoom: vi.fn()
 }))
 vi.mock('./utils/peerPayClient', () => ({ peerPayClient: client }))
 vi.mock('./utils/constants', () => ({ default: { messageboxURL: 'https://relay.invalid' } }))
@@ -35,7 +35,7 @@ const accepted = { paymentResult: { accepted: true } }
 const failure = new Error('offline')
 let read: ReturnType<typeof Promise.withResolvers<IncomingPayment[]>>
 let live: (payment: IncomingPayment) => void
-let status: (change: { state: string }) => void
+let status: (change: { state: string, rooms?: string[] }) => void
 let root: Root
 const rows = () => Array.from(document.querySelectorAll('li'))
 const button = (name: string) => {
@@ -51,8 +51,8 @@ const mount = async () => {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   localStorage.clear()
-  vi.spyOn(console, 'error').mockImplementation(() => {})
   client.getIdentityKey.mockResolvedValue('fixture-wallet')
+  client.disconnectWebSocket.mockResolvedValue(undefined)
   client.onLiveStatus.mockImplementation(fn => { status = fn; return () => {} })
   client.listenForLivePayments.mockImplementation(({ onPayment }) => { live = onPayment })
   client.listIncomingPayments.mockImplementation(() => {
@@ -201,4 +201,76 @@ it('preserves completed rows in memory if the browser denies storage', async () 
   await click('Accept')
   await act(async () => live(first))
   expect(rows()).toHaveLength(0)
+})
+
+it('retains a live arrival between a failed read and a late empty retry, then reconciles after listing', async () => {
+  await mount()
+  await act(async () => { live(first); read.reject(failure) })
+  await click('Try again')
+  await act(async () => read.resolve([]))
+  expect(rows()).toHaveLength(1)
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  await act(async () => read.resolve([first]))
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  await act(async () => read.resolve([]))
+  expect(rows()).toHaveLength(0)
+})
+
+it('reports a stalled read, retries without reattaching, and ignores late data', async () => {
+  vi.useFakeTimers()
+  await mount()
+  const stale = read
+  await act(async () => vi.advanceTimersByTime(20_000))
+  await click('Try again')
+  await act(async () => read.resolve([first]))
+  await act(async () => stale.resolve([]))
+  expect(rows()).toHaveLength(1)
+  expect(client.listenForLivePayments).toHaveBeenCalledTimes(1)
+})
+
+it('rejoins a refused room without a second listener', async () => {
+  await mount()
+  await act(async () => read.resolve([]))
+  await act(async () => status({ state: 'live', rooms: [] }))
+  await click('Try again')
+  await act(async () => read.resolve([first]))
+  expect(rows()).toHaveLength(1)
+  expect(client.joinRoom).toHaveBeenCalledWith('payment_inbox', 'https://relay.invalid')
+  expect(client.listenForLivePayments).toHaveBeenCalledTimes(1)
+})
+
+it('shows a distinct transaction when the relay reuses a completed message ID', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => root.unmount())
+  await mount()
+  const replacement = fixture('first')
+  const tx = new Transaction()
+  tx.addOutput({ satoshis: 100, lockingScript: LockingScript.fromHex('52') })
+  replacement.token.transaction = tx.toAtomicBEEF()
+  await act(async () => read.resolve([replacement]))
+  expect(rows()).toHaveLength(1)
+  await click('Accept')
+  expect(client.acceptPayment.mock.calls[1][0]).toBe(replacement)
+})
+
+it('explains a return, allows cancellation and never repeats an uncertain return after credit', async () => {
+  const original = fixture('return', 5000)
+  client.sendPayment.mockRejectedValueOnce(failure)
+  await mount()
+  await act(async () => read.resolve([original]))
+  await click('Reject')
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('4,000 sats')
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+  await click('Cancel')
+  expect(client.sendPayment).not.toHaveBeenCalled()
+  await click('Reject')
+  await click('Return 4,000')
+  expect(client.acceptPayment.mock.calls[0][0]).toBe(original)
+  expect(client.sendPayment).toHaveBeenCalledWith({ recipient: original.sender, amount: 4000 })
+  expect(document.querySelector('[role=alert]')?.textContent).toMatch(/wallet history/i)
+  await act(async () => live(original))
+  expect(rows()).toHaveLength(0)
+  expect(client.sendPayment).toHaveBeenCalledTimes(1)
 })
