@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { InputAdornment, TextField } from '@mui/material'
 
 interface SatoshiInputProps {
+  disabled?: boolean
   onSatoshisChange: (amount: number | null) => void
 }
 
@@ -11,7 +12,7 @@ export function parseSatoshiInput(value: string): number | null {
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null
 }
 
-const SatoshiInput: React.FC<SatoshiInputProps> = ({ onSatoshisChange }) => {
+const SatoshiInput: React.FC<SatoshiInputProps> = ({ onSatoshisChange, disabled }) => {
   const [value, setValue] = useState('')
   const [invalid, setInvalid] = useState(false)
 
@@ -31,6 +32,7 @@ const SatoshiInput: React.FC<SatoshiInputProps> = ({ onSatoshisChange }) => {
   return (
     <TextField
       label='Enter Amount'
+      disabled={disabled}
       value={value}
       onChange={handleChange}
       error={invalid}
