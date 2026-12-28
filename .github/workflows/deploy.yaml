@@ -42,10 +42,19 @@ jobs:
           assert.equal(report.numFailedTests, 0)
           assert.equal(report.numPendingTests, 0)
           assert.equal(report.numTodoTests, 0)
-          assert(report.numPassedTests >= 28)
-          const safety = report.testResults.find(result => result.name.endsWith('/paymentCompatibilitySafety.test.ts'))
-          assert(safety && safety.assertionResults.length === 9)
-          assert(safety.assertionResults.every(result => result.status === 'passed'))
+          const minimums = {
+            'paymentCompatibilitySafety.test.ts': 9,
+            'App.inbox.test.tsx': 21,
+            'PaymentForm.test.tsx': 6,
+            'CompatiblePeerPayClient.test.ts': 3,
+            'fundingCompatibility.test.ts': 2
+          }
+          for (const [file, minimum] of Object.entries(minimums)) {
+            const suite = report.testResults.find(result => result.name.endsWith('/' + file))
+            assert(suite && suite.assertionResults.length >= minimum, 'Missing payment coverage in ' + file)
+            assert(suite.assertionResults.every(result => result.status === 'passed'))
+          }
+          assert(report.numPassedTests >= 57)
           JS
       - run: npx tsc --noEmit
       - run: npm run build
@@ -92,8 +101,11 @@ jobs:
       - name: Install current CARS CLI
         run: npm install --global @p2ppsr/cars-cli@latest
 
-      - name: Build CARS artifact
-        run: cars build 1
+      - name: Build CARS artifact with the verified dependency lock
+        run: |
+          npm ci --prefix frontend
+          cars build 1
+          git diff --exit-code -- frontend/package.json frontend/package-lock.json
 
       - name: Check CARS transport and project balance
         env:
@@ -117,8 +129,7 @@ jobs:
             --key "$CARS_PRIVATE_KEY" \
             --network mainnet \
             "${storage_args[@]}" \
-            --min 1 \
-            --topup-to 250000
+            --min 1
 
       - name: Release CARS artifact
         env:

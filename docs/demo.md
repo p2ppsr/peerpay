@@ -58,7 +58,7 @@ Contact removal is optional and can involve a wallet action. It removes the acti
 
 For **Accept All**, first prepare a small known set of pending demo payments. Explain that processing is sequential and partial success is possible. Record each outcome rather than assuming the whole group is one atomic operation.
 
-For **Reject**, read [the exact policy](concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo) with the participants first. Below 2,000 sats it does not refund. At or above 2,000 sats it accepts the payment before requesting a new refund of `amount - 1,000` sats. Verify both wallets and the returned inbox message. This is not an undo operation; do not use it as casual demo cleanup.
+For **Reject**, read [the exact policy](concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo) with the participants first. Below 2,000 sats Reject is disabled and Accept stays available. At or above 2,000 sats it accepts the payment before requesting a new refund of `amount - 1,000` sats. Verify both wallets and the returned inbox message. This is not an undo operation; do not use it as casual demo cleanup.
 
 ## When a step fails
 

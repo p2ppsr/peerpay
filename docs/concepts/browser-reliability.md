@@ -4,19 +4,19 @@
 
 ## React orchestrates external state
 
-[App.tsx](../../frontend/src/App.tsx) owns pending payments, recent sends, initial loading, and bulk-accept state. `PaymentForm` owns recipient/amount/send feedback. `PaymentList` owns a per-message processing map so an in-flight action disables its row controls. MUI and Emotion provide styled components; Sass supplies application layout, and Toastify displays outcomes.
+[App.tsx](../../frontend/src/App.tsx) coordinates the inbox, recent sends and bulk acceptance. `PaymentList` and Accept All share a busy state, so a row operation and bulk action cannot overlap. `PaymentForm` locks synchronously before awaiting a wallet call.
 
-The initial inbox request replaces the array. The live listener appends messages using functional state updates and checks `messageId` for duplicates. The effect's cleanup sets `isSubscribed = false` so late callbacks do not update the unmounted component. It does not explicitly disconnect the shared client or unregister its underlying listener.
+[useInbox.ts](../../frontend/src/utils/useInbox.ts) merges unlisted live notices with the latest queue read. Late or timed-out reads cannot replace a newer success. A failed read preserves current rows and offers **Try again**. A failed listener has a separate warning even if listing succeeded. The app reads on reconnect, return to the foreground and once a minute while visible.
 
-These mechanisms make the small app understandable, but they do not solve every concurrency case. A full-list fetch can race a live event; separate tabs do not share processing state; and a row action already running when Accept All starts is not managed by one global operation coordinator. For an extension, design the reconciliation and subscription ownership explicitly.
+Only an affirmative wallet credit creates a completion marker. A bounded local cache scopes opaque hashes by wallet, relay, sender, message ID, output index and transaction bytes. It can suppress a repeated notice across reloads, while a different transaction under the same ID stays visible. Clearing storage, changing devices or denying browser storage limits this protection. It does not coordinate concurrent wallet actions across devices or prove settlement.
 
 ## Partial failure is normal in a multi-service operation
 
 Accept All processes the current list sequentially. Successful rows are removed as they complete; failed rows remain; the summary counts both. Sequential processing limits concurrent wallet prompts and avoids discarding successes because a later item failed. It is not an all-or-nothing batch.
 
-The single-row path similarly removes a row only after its helper returns successfully. The wrapper rejects the client's string-shaped acceptance failures. The refund path checks acceptance before sending a refund, preventing a known failure sequence from sending a refund out of unrelated wallet funds.
+The app requires a positive wallet receipt before it removes a row or funds a return. It records the credit immediately. A return that loses its response leaves a warning to check wallet history before sending again.
 
-The app has no durable operation journal. Sender creation, message transmission, receiver internalization, acknowledgement, and refund sending can fail between steps. A future receipt/history feature should distinguish those milestones and reconcile against wallet and service state. An in-memory boolean or a success toast is not a recovery protocol.
+For an uncertain send, the tab remembers only a pending flag in sessionStorage. Reopening the tab after a reload shows the wallet-history check again when storage is available. Acknowledging the warning opens a blank form and never sends. Neither the flag nor the inbox cache replaces checking wallet history and the recipient’s actual receipt.
 
 ## Error boundaries and secondary effects
 

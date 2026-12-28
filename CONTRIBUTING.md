@@ -5,7 +5,7 @@ Start with the [README](README.md), [source map](docs/architecture.md), and [dev
 ## Make a focused change
 
 1. Explain the builder/user problem and the intended behavior. For payment or identity changes, name the affected boundary: discovery, selection, transaction creation, transport, internalization, acknowledgement, or presentation.
-2. Install the frontend with `npm ci` using Node 22.12+ in the Node 22 line.
+2. Install the frontend with `npm ci` using Node 22.23.4.
 3. Keep credentials out of source and preserve the committed lockfiles unless intentionally changing dependencies. Do not run the checked-in production deploy configuration from a fork.
 4. Run `npm test`, `npx tsc --noEmit`, and `npm run build` from `frontend/`. Add focused regression coverage when changing behavior at a meaningful boundary.
 5. For wallet/identity/payment changes, record the relevant [two-wallet demo](docs/demo.md) results and environment. Offline tests do not establish wallet interoperability.

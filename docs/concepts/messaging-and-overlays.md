@@ -30,12 +30,12 @@ The [Message Box overlay services](https://github.com/bsv-blockchain/messagebox-
 
 [constants.ts](../../frontend/src/utils/constants.ts) selects `https://messagebox.babbage.systems` in both hostname branches. That host is passed to the shared client and explicitly to inbox listing and live listening. The payment form calls `sendLivePayment` without an override, leaving outbound recipient routing to the client.
 
-At startup [App.tsx](../../frontend/src/App.tsx) runs `init()` and `initializeConnection()` concurrently, then registers the listener. **The locked client's `init()` initializes the host/identity; it does not publish a host advertisement.** The comment in `App.tsx` mentioning advertisement is broader than that implementation. Publishing/changing a host advertisement is a separate library operation (`anointHost`) and is not called by this UI.
+At startup [useInbox.ts](../../frontend/src/utils/useInbox.ts) obtains the wallet identity, then starts the live connection and inbox read independently. It leaves host advertisement to the wallet or service operator. It does not call `anointHost`.
 
 For a first demo, use the same configured service on both sides. In a multi-host extension, establish and validate the recipient's host advertisement, incoming host choice, queue permissions, and acknowledgement behavior. Changing a URL constant alone is not a complete service migration or network switch.
 
 ## Delivery semantics in the React application
 
-The initial fetch sets the full pending-payment array. Live callbacks append only messages whose `messageId` is absent from the current array. This prevents duplicate visible rows for repeated callbacks in that state, but it is not a durable deduplication record or an exactly-once payment guarantee.
+The app keeps one visible row per message ID. It retains live arrivals through delayed or failed reads until the queue lists them. A read also checks recently completed transaction fingerprints before showing a notice. This helps when wallet credit succeeded but acknowledgement was interrupted.
 
 Acceptance internalizes first, then acknowledges the message. Acknowledgement advances queue state; it neither reverses a transaction nor proves a block confirmation. Reconnection, concurrent initial fetches, multiple tabs, and partial failures need explicit reconciliation in a larger product. See [browser reliability](browser-reliability.md) for the current app's limits and [wallets and payments](wallets-and-payments.md) for financial state transitions.

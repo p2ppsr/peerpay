@@ -63,9 +63,9 @@ Safe-integer validation prevents JavaScript precision loss; it does not establis
 
 An incoming envelope includes `messageId`, `sender`, and `token`. The token carries `transaction`, `amount`, `customInstructions.derivationPrefix`, `customInstructions.derivationSuffix`, and optionally `outputIndex`. `messageId` identifies delivery; an outpoint identifies a transaction output. Do not use one as a substitute for the other.
 
-The locked client's `acceptPayment` can return a string on failure instead of rejecting its promise. PeerPay's [acceptance wrapper](../../frontend/src/utils/paymentCompatibility.ts) rejects strings, null, and non-object results. This guard is intentionally small: it is not a full receipt schema or proof of finality.
+PeerPay’s [acceptance wrapper](../../frontend/src/utils/paymentCompatibility.ts) requires `paymentResult.accepted === true`. It passes the SDK’s original payment object back for review. The [message adapter](../../frontend/src/utils/CompatiblePeerPayClient.ts) normalizes supported legacy BEEF at the decrypted notice boundary so listing and a fresh read agree.
 
-If internalization succeeds but acknowledgement fails, the call may appear failed even though the wallet already imported the output. If sending creates an action but delivery fails, a failed toast does not prove no funds moved. Reconcile wallet and inbox state before repeating a financial operation.
+Wallet credit and relay acknowledgement are separate. A recent completion marker can hide a repeated notification in the same browser. If a send loses its response, check the original wallet and recipient before considering a new payment.
 
 ## Reject is a policy, not an undo
 
@@ -73,11 +73,11 @@ The current [reject wrapper](../../frontend/src/utils/paymentCompatibility.ts) f
 
 | Incoming amount | Current behavior |
 | --- | --- |
-| 1–1,999 sats | Delegate to the client's small-payment rejection path: acknowledge/ignore the message, with no refund. |
-| 2,000 sats or more | Accept successfully first, then send a new payment to the sender for `amount - 1,000` sats. |
+| 1–1,999 sats | Reject is disabled. The notice remains available to accept. |
+| 2,000 sats or more | Review the deduction, confirm, then accept and send `amount - 1,000` sats to the sender. |
 
 The 1,000-sat deduction and 1,000-sat minimum refund are current library/application policy, not a blockchain rule or a promise about actual miner fees. At 2,000 sats the refund request is 1,000 sats. The returned payment is a new message that the original sender may need to accept.
 
-Acceptance and refund sending are separate operations. If acceptance succeeds and refund sending fails, the original payment may already be internalized and acknowledged. The app has no durable refund-recovery state machine. Small-payment rejection also inherits the library's acknowledgement error handling. A disappearing row alone is not sufficient evidence that funds were returned.
+The app records the credit before sending a return. If confirmation is lost, check wallet history and the original sender’s inbox before taking further action. A disappearing row alone cannot prove a return was received.
 
 For a basic demo, use **Accept**. If demonstrating rejection, explain the policy first, record both wallets' outcomes, and never describe it as canceling or reversing a confirmed transaction.

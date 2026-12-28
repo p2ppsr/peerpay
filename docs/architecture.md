@@ -36,11 +36,11 @@ Static hosting delivers HTML, CSS, and JavaScript. It does not keep PeerPay acco
 | File | Read it for |
 | --- | --- |
 | [main.tsx](../frontend/src/main.tsx) | React 18 root, theme, Toastify, audio setup, telemetry, error boundary. |
-| [App.tsx](../frontend/src/App.tsx) | Initial inbox fetch, listener startup, duplicate suppression, recent sends, sequential Accept All. |
-| [peerPayClient.ts](../frontend/src/utils/peerPayClient.ts) | Shared wallet adapter → BabbageGo → PeerPayClient composition. |
+| [App.tsx](../frontend/src/App.tsx), [useInbox.ts](../frontend/src/utils/useInbox.ts) | Inbox, live subscription, retries, duplicate suppression, recent sends and sequential Accept All. |
+| [peerPayClient.ts](../frontend/src/utils/peerPayClient.ts), [CompatiblePeerPayClient.ts](../frontend/src/utils/CompatiblePeerPayClient.ts) | Wallet and client composition, read-only inbox and legacy message conversion. |
 | [constants.ts](../frontend/src/utils/constants.ts) | Message Box host selection. |
 | [PaymentForm.tsx](../frontend/src/components/PaymentForm.tsx) | Recipient selection, integer amount validation, `sendLivePayment`. |
-| [PaymentList.tsx](../frontend/src/components/PaymentList.tsx) | Pending row actions and per-message processing state. |
+| [PaymentList.tsx](../frontend/src/components/PaymentList.tsx) | Row controls, shared busy state and return confirmation. |
 | [paymentCompatibility.ts](../frontend/src/utils/paymentCompatibility.ts) | Prepare/accept/reject boundary and acceptance-result check. |
 | [paymentTransaction.ts](../frontend/src/utils/paymentTransaction.ts) | AtomicBEEF parsing and legacy conversion. |
 | [walletCompatibility.ts](../frontend/src/utils/walletCompatibility.ts), [byteArrayCompatibility.ts](../frontend/src/utils/byteArrayCompatibility.ts) | Portable outgoing bytes and strict byte-shape recognition. |
@@ -57,7 +57,7 @@ These components are source modules, not an exported npm API.
 | Component | Inputs/callbacks | Coupling |
 | --- | --- | --- |
 | `PaymentForm` | `onSend(amount: number, recipient: string)` | Calls the shared client; callback runs after send resolves. |
-| `PaymentList` | `payments?`, `onUpdatePayments(messageId: string)`, `isBulkAccepting?` | Calls compatibility helpers; callback identifies a successful row for removal. |
+| `PaymentList` | `payments`, `onUpdatePayments(payment)`, `onBusy`, `onReturnUnconfirmed`, `isBulkAccepting` | Reports positive credits and uncertain returns separately. |
 | `RecentlySentList` | `payments: SentPayment[]` | Displays parent-owned in-memory history. |
 | `ContactModal` | `open`, `onClose`, `onContactSelected`, `openMode?` | Own `IdentityClient`; mode is `contacts` or `scan`. |
 | `ContactSelector` | `onContactSelected`, `selectedContactKey?`, `searchQuery?` | Own `IdentityClient`; loads contacts and filters them locally. |
@@ -74,7 +74,8 @@ Contact clients and identity components use their default wallet integration; th
 | Keys, spendable outputs, transaction history | The wallet and its configured storage/services. |
 | Encrypted contacts | Wallet-managed contact outputs, plus SDK in-memory caches. |
 | Pending payment envelopes | Message Box queue until acknowledgement, plus the current React inbox. |
-| Selected recipient, form, processing indicators | Current component state. |
+| Selected recipient, form, processing indicators | Component state. An unresolved send leaves only a flag in sessionStorage for this tab. |
+| Recently accepted notices | Up to 256 hashed completion markers per wallet and relay in localStorage. No wallet receipts or amounts. |
 | Last five sends | `App` state only; reset on page reload. |
 | Telemetry ID and pending events | This origin's localStorage when available, then the telemetry service. |
 
