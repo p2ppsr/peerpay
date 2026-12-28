@@ -49,6 +49,10 @@ it('sends once even if the form is submitted twice before React repaints', async
   const receipt = Promise.withResolvers<void>()
   send.mockReturnValue(receipt.promise)
   await prepare()
+  const cost = document.querySelector('#payment-cost')!.textContent
+  expect(cost).toContain('103,301 sats')
+  expect(cost).toContain('Total 108,301 sats before wallet fees')
+  expect(send).not.toHaveBeenCalled()
   await act(async () => {
     const form = document.querySelector('form')!
     form.requestSubmit()

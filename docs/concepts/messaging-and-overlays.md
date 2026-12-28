@@ -36,6 +36,8 @@ For a first demo, use the same configured service on both sides. In a multi-host
 
 ## Delivery semantics in the React application
 
-The app keeps one visible row per message ID. It retains live arrivals through delayed or failed reads until the queue lists them. A read also checks recently completed transaction fingerprints before showing a notice. This helps when wallet credit succeeded but acknowledgement was interrupted.
+The app reads all authenticated pages with `listIncomingPaymentsPage`, following the raw cursor across skipped rows. The SDK disables paid responses and skips envelopes that include extra payments. A warning distinguishes unreadable notices from an empty inbox.
+
+The app keeps one visible row per message ID and suppresses duplicate transaction outputs under different delivery IDs. It retains live arrivals through delayed or failed reads until the queue lists them. A read also checks recently completed transaction fingerprints before showing a notice. This helps when wallet credit succeeded but acknowledgement was interrupted.
 
 Acceptance internalizes first, then acknowledges the message. Acknowledgement advances queue state; it neither reverses a transaction nor proves a block confirmation. Reconnection, concurrent initial fetches, multiple tabs, and partial failures need explicit reconciliation in a larger product. See [browser reliability](browser-reliability.md) for the current app's limits and [wallets and payments](wallets-and-payments.md) for financial state transitions.

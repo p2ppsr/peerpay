@@ -44,9 +44,11 @@ jobs:
           assert.equal(report.numTodoTests, 0)
           const minimums = {
             'paymentCompatibilitySafety.test.ts': 9,
-            'App.inbox.test.tsx': 21,
+            'App.inbox.test.tsx': 28,
             'PaymentForm.test.tsx': 6,
-            'CompatiblePeerPayClient.test.ts': 3,
+            'CompatiblePeerPayClient.test.ts': 4,
+            'PaymentTransport.test.ts': 2,
+            'ActualFee.test.ts': 3,
             'fundingCompatibility.test.ts': 2
           }
           for (const [file, minimum] of Object.entries(minimums)) {
@@ -54,7 +56,7 @@ jobs:
             assert(suite && suite.assertionResults.length >= minimum, 'Missing payment coverage in ' + file)
             assert(suite.assertionResults.every(result => result.status === 'passed'))
           }
-          assert(report.numPassedTests >= 57)
+          assert(report.numPassedTests >= 70)
           JS
       - run: npx tsc --noEmit
       - run: npm run build

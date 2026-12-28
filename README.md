@@ -2,7 +2,7 @@
 
 **Learn to build identity-addressed Bitcoin SV payments with a browser app and a BRC-100 wallet.**
 
-PeerPay is a working React application for sending, receiving, accepting, and rejecting BSV payments. It demonstrates how to compose a wallet interface, identity discovery, encrypted Message Box delivery, and transaction proofs without running an application-specific backend. Babbage operates the [hosted app](https://peerpay.metanet.app/); compatible wallet implementations provide the wallet interface.
+PeerPay is a working React application for sending, receiving, accepting, and returning BSV payments. It demonstrates how to compose a wallet interface, identity discovery, encrypted Message Box delivery, and transaction proofs without running an application-specific backend. Babbage operates the [hosted app](https://peerpay.metanet.app/); compatible wallet implementations provide the wallet interface.
 
 This repository contains an application, not a published React component package. Clone it to run or study it. The payment client is `PeerPayClient` from **`@bsv/message-box-client`**. Both package manifests in this repository are private.
 
@@ -89,7 +89,7 @@ The client libraries perform most arrows; the React components orchestrate the u
 4. On Bob's side, observe the incoming row and choose **Accept**. Confirm the wallet records the received output and the row is removed.
 5. Reload both apps: wallet-backed data survives; Alice's in-memory recent-send list does not.
 
-Use the [full demo script](docs/demo.md) for expected results, delayed delivery, contact/QR demonstrations, and how to handle ambiguous failures. **Reject is financially meaningful:** below 2,000 sats the button is disabled and the payment remains available to accept. For larger amounts, confirm the return before the wallet accepts and sends back `amount - 1,000`. This policy and its failure boundaries are explained [here](docs/concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo).
+Use the [full demo script](docs/demo.md) for expected results, delayed delivery, contact/QR demonstrations, and how to handle ambiguous failures. **Check the total before sending.** [Babbage Go](https://github.com/p2ppsr/babbage-go) adds a 103,301-sat Metanet platform charge to ordinary sends. Returns have no platform fee. Wallet fees are additional. **Return** is disabled below 2,000 sats. For larger amounts, confirm the net cost before the wallet accepts and sends back `amount - 1,000`. This policy and its failure boundaries are explained [here](docs/concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo).
 
 ## The concepts, with code to inspect
 
@@ -120,7 +120,7 @@ deployment-info.json       Frontend-only LARS/CARS configuration
 package-lock.json          Separate orchestration dependency lockfile
 ```
 
-The documented baseline is frontend `0.1.57`, with SDK `2.6.0`, Message Box client `2.4.1`, and Identity React `1.1.14` resolved in the frontend lockfile. These are the repository's versions, not a claim about the newest published packages. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
+The frontend `0.1.58` lockfile resolves SDK `4.4.0`, Message Box client `2.10.0`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
 
 ## Reuse and contribution
 

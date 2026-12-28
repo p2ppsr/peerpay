@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LockingScript, Transaction } from '@bsv/sdk'
 const client = vi.hoisted(() => ({ acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn() }))
-vi.mock('./peerPayClient', () => ({ peerPayClient: client }))
+vi.mock('./peerPayClient', () => ({ peerPayClient: client, sendReturn: client.sendPayment }))
 import { acceptIncomingPayment, rejectIncomingPayment } from './paymentCompatibility'
 
 // Unfunded bytes are used only by the format parser. No wallet or service runs.

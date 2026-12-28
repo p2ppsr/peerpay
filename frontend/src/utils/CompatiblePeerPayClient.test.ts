@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { MessageBoxClient, STANDARD_PAYMENT_MESSAGEBOX } from '@bsv/message-box-client'
-import { LockingScript, Transaction, type WalletInterface } from '@bsv/sdk'
+import { LockingScript, Transaction, type WalletInterface, Utils } from '@bsv/sdk'
 import { CompatiblePeerPayClient } from './CompatiblePeerPayClient'
 
 const tx = new Transaction()
@@ -17,15 +17,23 @@ function notice(transaction: number[]) {
 const client = () => new CompatiblePeerPayClient({ walletClient: {} as WalletInterface, messageBoxHost: relay })
 afterEach(() => vi.restoreAllMocks())
 
-it('converts the same legacy envelope on authenticated listing and indexed reread before the SDK binds it', async () => {
-  const list = vi.spyOn(MessageBoxClient.prototype, 'listMessages').mockResolvedValue([notice(tx.toBEEF())])
-  vi.spyOn(MessageBoxClient.prototype, 'listMessagesLite').mockResolvedValue([notice(tx.toBEEF())])
+it.each(['bytes', 'base64'])('converts legacy %s on both the authenticated listing and indexed reread', async encoding => {
+  const legacy = notice(tx.toBEEF())
+  const body = {
+    ...legacy.body,
+    transaction: encoding === 'base64' ? Utils.toBase64(legacy.body.transaction) : legacy.body.transaction
+  }
+  const page = { host: relay, offset: 0, nextOffset: 1, hasMore: false, messages: [{ ...legacy, body }] }
+  // Spy only on the protected reader at the SDK boundary.
+  type Reader = { readInboxPage: (box: string, opts: object) => Promise<typeof page> }
+  const read = vi.spyOn(MessageBoxClient.prototype as unknown as Reader, 'readInboxPage')
+    .mockImplementation(async () => structuredClone(page))
   const sdk = client()
-  const [first] = await sdk.listMessages(args)
-  const [second] = await sdk.listMessagesLite(args)
-  expect(list).toHaveBeenCalledWith({ ...args, acceptPayments: false })
-  expect(first.body).toMatchObject({ transaction: tx.toAtomicBEEF() })
-  expect(second.body).toEqual(first.body)
+  const first = await sdk.listIncomingPaymentsPage({ host: relay })
+  const [second] = await sdk.listMessagesLite({ ...args, messageId: legacy.messageId })
+  expect(read).toHaveBeenLastCalledWith(args.messageBox, { host: relay, messageId: legacy.messageId, limit: 2 })
+  expect(first.payments[0].token.transaction).toEqual(tx.toAtomicBEEF())
+  expect(second.body).toMatchObject({ transaction: tx.toAtomicBEEF() })
 })
 
 it('keeps the same transport object, including identity and host, for a live legacy notice', async () => {
@@ -41,11 +49,12 @@ it('leaves atomic bytes and nonpayment inboxes untouched', async () => {
   const current = notice(tx.toAtomicBEEF())
   const other = notice(tx.toBEEF())
   const original = current.body
-  const list = vi.spyOn(MessageBoxClient.prototype, 'listMessages').mockResolvedValueOnce([current]).mockResolvedValueOnce([other])
+  vi.spyOn(MessageBoxClient.prototype, 'listenForLiveMessages').mockImplementation(async ({ onMessage, messageBox }) => {
+    onMessage(messageBox === args.messageBox ? current : other)
+  })
   const sdk = client()
-  await sdk.listMessages(args)
-  await sdk.listMessages({ messageBox: 'other' })
+  await sdk.listenForLiveMessages({ messageBox: args.messageBox, onMessage: vi.fn() })
+  await sdk.listenForLiveMessages({ messageBox: 'other', onMessage: vi.fn() })
   expect(current.body).toBe(original)
   expect(other.body.transaction).toEqual(tx.toBEEF())
-  expect(list).toHaveBeenLastCalledWith({ messageBox: 'other' })
 })

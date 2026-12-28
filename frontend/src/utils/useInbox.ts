@@ -13,44 +13,46 @@ const digest = (parts: unknown[]) => Utils.toHex(Hash.sha256(JSON.stringify(part
 // authorization to accept, acknowledge or send on the user's behalf.
 function completedPayments(identity: string) {
   const key = 'peerpay:completed:v1:' + digest([relay, identity])
-  const id = (p: IncomingPayment) => digest([p.sender, p.messageId, p.token.outputIndex ?? 0])
-  const tx = (p: IncomingPayment) => Utils.toHex(Hash.sha256(p.token.transaction))
-  const recent = new Map<string, string>()
+  // A relay can reuse an ID for another payment or redeliver the same
+  // transaction under a new ID. Tie suppression to the actual payment bytes.
+  const ids = new WeakMap<IncomingPayment, string>()
+  const id = (p: IncomingPayment) => {
+    const known = ids.get(p)
+    if (known) return known
+    const fingerprint = digest([p.sender, p.token.outputIndex ?? 0, Utils.toHex(Hash.sha256(p.token.transaction))])
+    ids.set(p, fingerprint)
+    return fingerprint
+  }
+  const recent = new Set<string>()
   function load() {
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
       if (Array.isArray(saved)) {
         for (const value of saved.slice(-256)) {
-          if (Array.isArray(value) && value.length === 2 &&
-              value.every(item => typeof item === 'string' && /^[a-f0-9]{64}$/.test(item))) {
-            recent.set(value[0], value[1])
-          }
+          if (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) recent.add(value)
         }
       }
     } catch { /* A private browser can deny storage. Keep this session usable. */ }
   }
   load()
   return {
+    id,
     has(p: IncomingPayment) {
-      const previous = recent.get(id(p))
-      return previous !== undefined && previous === tx(p)
+      return recent.size > 0 && recent.has(id(p))
     },
     load,
     add(p: IncomingPayment) {
       load()
-      recent.delete(id(p))
-      recent.set(id(p), tx(p))
+      recent.add(id(p))
       try { localStorage.setItem(key, JSON.stringify([...recent].slice(-256))) } catch { /* memory only */ }
     }
   }
 }
 
-type LiveStatus = { state: string, rooms?: readonly string[] }
-type ClientWithStatus = { onLiveStatus?: (listen: (status: LiveStatus) => void) => () => void }
-
 export function useInbox() {
   const [payments, setPayments] = useState<IncomingPayment[]>([])
   const [inboxStatus, setInboxStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [unreadable, setUnreadable] = useState(false)
   const [liveFailed, setLiveFailed] = useState(false)
   const current = useRef(new Map<string, IncomingPayment>())
   const unlisted = useRef(new Map<string, IncomingPayment>())
@@ -59,8 +61,12 @@ export function useInbox() {
 
   function finish(payment: IncomingPayment) {
     completed.current?.add(payment)
-    unlisted.current.delete(payment.messageId)
-    current.current.delete(payment.messageId)
+    for (const [key, candidate] of current.current) {
+      if (candidate === payment || completed.current?.has(candidate)) {
+        unlisted.current.delete(key)
+        current.current.delete(key)
+      }
+    }
     setPayments([...current.current.values()])
   }
 
@@ -72,11 +78,14 @@ export function useInbox() {
     let connecting = false
     let interrupted = false
     let timeout: ReturnType<typeof setTimeout>
+    let controller: AbortController | undefined
 
     // Retain the exact SDK objects, including the client's relay binding.
     function live(payment: IncomingPayment) {
       if (!active || completed.current?.has(payment)) return
       if (current.current.has(payment.messageId)) return
+      const markers = completed.current
+      if (markers && [...current.current.values()].some(p => markers.id(p) === markers.id(payment))) return
       unlisted.current.set(payment.messageId, payment)
       current.current.set(payment.messageId, payment)
       setPayments([...current.current.values()])
@@ -96,7 +105,10 @@ export function useInbox() {
         } else {
           await peerPayClient.listenForLivePayments({ overrideHost: relay, onPayment: live })
         }
-        if (!active) return
+        if (!active) {
+          await peerPayClient.disconnectWebSocket()
+          return
+        }
         subscribed = true
         interrupted = false
         setLiveFailed(false)
@@ -111,12 +123,16 @@ export function useInbox() {
 
     async function read(background = false) {
       const n = ++request
+      controller?.abort()
+      controller = new AbortController()
+      const { signal } = controller
       reading = true
       if (!background) setInboxStatus('loading')
       clearTimeout(timeout)
       function fail(error: unknown) {
         if (!active || n !== request) return
         ++request
+        controller?.abort()
         clearTimeout(timeout)
         reading = false
         setInboxStatus('failed')
@@ -132,20 +148,34 @@ export function useInbox() {
           completed.current = completedPayments(identity)
         }
         void listen()
-        const list = await peerPayClient.listIncomingPayments(relay)
-        if (!active || n !== request) return
+        const list: IncomingPayment[] = []
+        let offset = 0
+        let skipped = false
+        for (;;) {
+          const page = await peerPayClient.listIncomingPaymentsPage({ host: relay, offset, limit: 100, signal })
+          if (!active || n !== request) return
+          list.push(...page.payments)
+          if (page.skipped > 0) skipped = true
+          if (!page.hasMore) break
+          offset = page.nextOffset
+        }
         completed.current.load()
         const next = new Map<string, IncomingPayment>()
         // A live push may precede the HTTP view, even across a failed read.
         // Once it has appeared in a list, a later removal is authoritative.
         for (const payment of list) unlisted.current.delete(payment.messageId)
+        const seen = new Set<string>()
         for (const payment of [...list, ...unlisted.current.values()]) {
-          if (!completed.current.has(payment)) next.set(payment.messageId, payment)
+          const key = completed.current.id(payment)
+          if (completed.current.has(payment) || seen.has(key)) continue
+          next.set(payment.messageId, payment)
+          seen.add(key)
         }
         clearTimeout(timeout)
         reading = false
         current.current = next
         setPayments([...next.values()])
+        setUnreadable(skipped)
         setInboxStatus('ready')
         reportTelemetryEvent('payments.inbox_loaded', {
           surface: 'inbox', context: { paymentCount: next.size }
@@ -155,7 +185,7 @@ export function useInbox() {
       }
     }
 
-    const stop = (peerPayClient as ClientWithStatus).onLiveStatus?.(({ state, rooms }) => {
+    const stop = peerPayClient.onLiveStatus(({ state, rooms }) => {
       if (!active || !subscribed) return
       if (state === 'reconnecting' || state === 'closed' || (state === 'live' && rooms?.length === 0)) {
         interrupted = true
@@ -180,6 +210,7 @@ export function useInbox() {
     resume()
     return () => {
       active = false
+      controller?.abort()
       refresh.current = () => {}
       clearInterval(poll)
       clearTimeout(timeout)
@@ -187,9 +218,9 @@ export function useInbox() {
       window.removeEventListener('pageshow', restore)
       document.removeEventListener('visibilitychange', visible)
       stop?.()
-      if (subscribed) void peerPayClient.disconnectWebSocket().catch(() => {})
+      if (subscribed || connecting) void peerPayClient.disconnectWebSocket().catch(() => {})
     }
   }, [])
 
-  return { payments, inboxStatus, liveFailed, refresh: () => refresh.current(), finish }
+  return { payments, inboxStatus, liveFailed, unreadable, refresh: () => refresh.current(), finish }
 }

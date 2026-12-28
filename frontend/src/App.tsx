@@ -7,6 +7,7 @@ import RecentlySentList from './components/RecentlySentList'
 import './App.scss'
 import { toast } from 'react-toastify'
 
+import { pendingReview } from './utils/paymentReview'
 import { useInbox } from './utils/useInbox'
 import SatoshiAmount from './components/SatoshiAmount'
 import { acceptIncomingPayment } from './utils/paymentCompatibility'
@@ -20,11 +21,13 @@ export interface SentPayment {
   id: string
 }
 
+const pendingReturn = pendingReview('return')
+
 const App: React.FC = () => {
-  const { payments, inboxStatus, liveFailed, refresh, finish } = useInbox()
+  const { payments, inboxStatus, liveFailed, unreadable, refresh, finish } = useInbox()
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
-  const [returnUnconfirmed, setReturnUnconfirmed] = useState(false)
+  const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
   const [bulkAccepting, setBulkAccepting] = useState(false)
 
   const totalIncomingAmount = payments.reduce((sum, payment) => {
@@ -65,7 +68,7 @@ const App: React.FC = () => {
     const accepted = results.filter(r => r.ok).length
     const failed = results.length - accepted
     if (accepted) toast.success(`Accepted ${accepted} payment${accepted !== 1 ? 's' : ''}.`)
-    if (failed) toast.error(`Failed to accept ${failed} payment${failed !== 1 ? 's' : ''}.`)
+    if (failed) toast.error(`${failed} payment${failed !== 1 ? 's' : ''} unconfirmed. Check wallet history before trying again.`)
     reportTelemetryEvent('payments.bulk_accept_finished', {
       surface: 'inbox',
       severity: failed ? 'warn' : 'info',
@@ -135,30 +138,36 @@ const App: React.FC = () => {
             </Box>
           )}
           {returnUnconfirmed && (
-            <Alert severity='warning' sx={{ mb: 2 }} onClose={() => setReturnUnconfirmed(false)}>
+            <Alert severity='warning' sx={{ mb: 2 }} onClose={() => {
+              pendingReturn.set(false)
+              setReturnUnconfirmed(false)
+            }}>
               Payment accepted. The return is unconfirmed. Check wallet history before sending again.
             </Alert>
           )}
           {inboxStatus === 'loading' && (
             <LinearProgress aria-label='Loading incoming payments' sx={{ mb: 2, borderRadius: 999 }} />
           )}
-          {(inboxStatus === 'failed' || (liveFailed && inboxStatus !== 'loading')) && (
+          {(inboxStatus === 'failed' || ((liveFailed || unreadable) && inboxStatus !== 'loading')) && (
             <Alert severity='warning' sx={{ mb: 2, alignItems: 'center', '& .MuiAlert-message': { width: '100%' } }}>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
                 <Box sx={{ flex: '1 1 11rem' }}>
-                  {inboxStatus === 'failed' ? 'Couldn’t load incoming payments.' : 'Live updates paused. Check for new payments.'}
+                  {inboxStatus === 'failed' ? 'Couldn’t load incoming payments.'
+                    : liveFailed ? 'Live updates paused. Check for new payments.'
+                    : 'Some incoming payments couldn’t be read. Check your wallet before trying again.'}
                 </Box>
                 <Button color='inherit' variant='outlined' sx={{ minHeight: 44 }} onClick={refresh}>Try again</Button>
               </Box>
             </Alert>
           )}
-          {((inboxStatus === 'ready' && !liveFailed) || payments.length > 0) && (
+          {((inboxStatus === 'ready' && !liveFailed && !unreadable) || payments.length > 0) && (
             <PaymentList
               payments={payments}
               onUpdatePayments={finish}
               onBusy={setRowBusy}
               onReturnUnconfirmed={() => setReturnUnconfirmed(true)}
-              isBulkAccepting={bulkAccepting}
+              returningDisabled={returnUnconfirmed}
+              isBulkAccepting={bulkAccepting || rowBusy}
             />
           )}
         </Paper>

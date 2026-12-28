@@ -47,6 +47,8 @@ A transaction consumes earlier outputs and creates new outputs. An outpoint iden
 
 PeerPay accepts positive safe-integer **satoshis**, not decimal BSV or fiat. [SatoshiInput.tsx](../../frontend/src/components/SatoshiInput.tsx) accepts digits only and checks `Number.isSafeInteger`. `PaymentForm` validates again before sending. Display uses locale grouping and rejects fractional, negative, or unsafe numbers. There is no exchange-rate dependency. For example, enter `100`, not `0.000001` or `1e2`.
 
+PeerPay uses Babbage Go’s 103,301-sat Metanet platform contribution on ordinary sends. Returns use the same underlying wallet directly and incur no platform charge. For a 5,000-sat send, the recipient amount plus platform fee is 108,301 sats before wallet fees. [ActualFee.test.ts](../../frontend/src/utils/ActualFee.test.ts) checks the amount sent to the unsigned wallet approval boundary.
+
 Safe-integer validation prevents JavaScript precision loss; it does not establish available balance, fee sufficiency, or wallet policy approval.
 
 ## Creation, delivery, acceptance, acknowledgement
@@ -67,17 +69,21 @@ PeerPay’s [acceptance wrapper](../../frontend/src/utils/paymentCompatibility.t
 
 Wallet credit and relay acknowledgement are separate. A recent completion marker can hide a repeated notification in the same browser. If a send loses its response, check the original wallet and recipient before considering a new payment.
 
-## Reject is a policy, not an undo
+<a id="reject-is-a-policy-not-an-undo"></a>
+
+## What a return costs
 
 The current [reject wrapper](../../frontend/src/utils/paymentCompatibility.ts) first normalizes the transaction and validates a positive safe-integer amount.
 
 | Incoming amount | Current behavior |
 | --- | --- |
-| 1–1,999 sats | Reject is disabled. The notice remains available to accept. |
+| 1–1,999 sats | Return is disabled. The notice remains available to accept. |
 | 2,000 sats or more | Review the deduction, confirm, then accept and send `amount - 1,000` sats to the sender. |
 
 The 1,000-sat deduction and 1,000-sat minimum refund are current library/application policy, not a blockchain rule or a promise about actual miner fees. At 2,000 sats the refund request is 1,000 sats. The returned payment is a new message that the original sender may need to accept.
 
+A return of a 5,000-sat payment sends 4,000 sats back. The wallet credits 5,000 sats and returns 4,000, leaving 1,000 sats before wallet fees. Cancel the review to leave the notice untouched.
+
 The app records the credit before sending a return. If confirmation is lost, check wallet history and the original sender’s inbox before taking further action. A disappearing row alone cannot prove a return was received.
 
-For a basic demo, use **Accept**. If demonstrating rejection, explain the policy first, record both wallets' outcomes, and never describe it as canceling or reversing a confirmed transaction.
+For a basic demo, use **Accept**. If demonstrating a return, explain the policy first, record both wallets' outcomes, and never describe it as canceling or reversing a confirmed transaction.

@@ -12,7 +12,9 @@ import { DisplayableIdentity } from '@bsv/sdk'
 import ContactModal from './ContactModal'
 import { peerPayClient } from '../utils/peerPayClient'
 import { playSfx } from '../utils/sfx'
-import SatoshiAmount from './SatoshiAmount'
+import SatoshiAmount, { formatSatoshis } from './SatoshiAmount'
+import { creationRefusal, pendingReview } from '../utils/paymentReview'
+import { platformCharge, subtotal } from '../utils/paymentCosts'
 import SatoshiInput from './SatoshiInput'
 import { amountBand, reportTelemetryError, reportTelemetryEvent } from '../utils/telemetry'
 
@@ -22,33 +24,14 @@ interface PaymentFormProps {
 
 const abbreviateKey = (key: string) => `${key.slice(0, 12)}...${key.slice(-8)}`
 
-// A tab reload after signing can lose the send response. Keep only a marker,
-// never recipient data, amounts, transaction bytes or wallet diagnostics.
-const reviewKey = 'peerpay:send-unconfirmed:v1'
-function needsReview() {
-  try { return sessionStorage.getItem(reviewKey) === '1' } catch { return false }
-}
-function markReview(pending: boolean) {
-  try {
-    if (pending) sessionStorage.setItem(reviewKey, '1')
-    else sessionStorage.removeItem(reviewKey)
-  } catch { /* Continue with the in-memory guard if storage is unavailable. */ }
-}
-
-function creationRefusal(error: unknown): string | undefined {
-  if (!error || typeof error !== 'object') return
-  const e = error as Record<string, unknown>
-  if (e.name !== 'PeerPaySettlementError' || e.stage !== 'wallet-create' || e.code !== 'brc29.build_failed') return
-  if (e.walletCode === 'WERR_UNAUTHORIZED') return 'Payment not approved by your wallet.'
-  if (e.walletCode === 'WERR_INSUFFICIENT_FUNDS') return 'Not enough funds. Check your balance and fees.'
-}
+const pending = pendingReview('send')
 
 const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
   const [recipient, setRecipient] = useState<DisplayableIdentity | null>(null)
   const [amountInSats, setAmountInSats] = useState(0)
   const [isSending, setIsSending] = useState(false)
   const sending = useRef(false)
-  const [review, setReview] = useState(needsReview)
+  const [review, setReview] = useState(pending.read)
   const [refusal, setRefusal] = useState<string>()
   const [showContactModal, setShowContactModal] = useState(false)
   const [contactModalOpenMode, setContactModalOpenMode] = useState<'contacts' | 'scan'>('contacts')
@@ -101,7 +84,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
       return
     }
 
-    if (!Number.isSafeInteger(amountInSats) || amountInSats <= 0) {
+    if (!Number.isSafeInteger(subtotal(amountInSats)) || !Number.isSafeInteger(amountInSats) || amountInSats <= 0) {
       toast.error('How much do you want to send?')
       return
     }
@@ -109,7 +92,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
     sending.current = true
     setIsSending(true)
     setRefusal(undefined)
-    markReview(true)
+    pending.set(true)
     reportTelemetryEvent('payment.send_started', {
       surface: 'send',
       context: { amountBand: amountBand(amountInSats) }
@@ -120,7 +103,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
     } catch (error) {
       const reason = creationRefusal(error)
       if (reason) {
-        markReview(false)
+        pending.set(false)
         setRefusal(reason)
       } else {
         setReview(true)
@@ -135,7 +118,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
       sending.current = false
       setIsSending(false)
     }
-    markReview(false)
+    pending.set(false)
     setSentPaymentDetails({ amount: amountInSats, recipient: finalRecipientKey })
     setShowPaymentSent(true)
     onSend(amountInSats, finalRecipientKey)
@@ -152,11 +135,15 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
         <Alert severity='warning' sx={{ overflowWrap: 'anywhere' }}>
           <AlertTitle>Payment unconfirmed</AlertTitle>
           {recipient && <Box sx={{ mb: 1 }}><SatoshiAmount amount={amountInSats} /> to {recipient.name || abbreviateKey(recipient.identityKey)}</Box>}
-          Your payment may have gone through. Check wallet history and ask the recipient before sending again.
+          Check wallet history and ask the recipient before sending again. The payment may have gone through.
         </Alert>
         <Button
           variant='outlined' sx={{ minHeight: 44 }}
-          onClick={() => { clearForm(); markReview(false); setReview(false) }}
+          onClick={() => {
+            clearForm()
+            pending.set(false)
+            setReview(false)
+          }}
         >
           I checked wallet history
         </Button>
@@ -179,14 +166,14 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
           }}
         >
           <CheckIcon sx={{ fontSize: 58, color: 'primary.main', mb: 1 }} />
-          <Typography variant='h5' sx={{ mb: 1 }}>
+          <Typography variant='h5' component='h2' role='status' sx={{ mb: 1 }}>
             Payment Sent
           </Typography>
           <Box className='amount-inline amount-inline-sent' sx={{ mb: 2, justifyContent: 'center' }}>
             <SatoshiAmount amount={sentPaymentDetails.amount} />
           </Box>
           <Typography variant='body2' color='text.secondary' sx={{ mb: 1 }}>
-            The recipient still needs to accept the payment.
+            The recipient needs to accept the payment. Your total was {formatSatoshis(subtotal(sentPaymentDetails.amount))} before wallet fees.
           </Typography>
           <Box
             sx={{
@@ -231,7 +218,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
           <Avatar src={recipient.avatarURL} sx={{ bgcolor: 'primary.main', width: 44, height: 44 }}>
             {recipient.avatarURL ? null : <PersonIcon />}
           </Avatar>
-          <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Box sx={{ minWidth: 0, flex: '1 1 8rem' }}>
             <Typography variant='subtitle1' noWrap sx={{ fontWeight: 600 }}>
               {recipient.name || 'Unknown Contact'}
             </Typography>
@@ -241,13 +228,13 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
               sx={{
                 fontFamily: '"IBM Plex Mono", "Consolas", monospace',
                 fontSize: '0.78rem',
-                wordBreak: 'break-all'
+                overflowWrap: 'anywhere'
               }}
             >
               {recipient.abbreviatedKey || recipient.identityKey}
             </Typography>
           </Box>
-          <Button size='small' onClick={clearRecipient} disabled={isSending}>
+          <Button sx={{ minHeight: 44, ml: 'auto' }} onClick={clearRecipient} disabled={isSending}>
             Change
           </Button>
         </Box>
@@ -292,11 +279,24 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
         />
       </Box>
 
+      {amountInSats > 0 && (
+        <Box aria-live='polite' id='payment-cost' sx={{ overflowWrap: 'anywhere' }}>
+          <Typography variant='body2' color='text.secondary'>
+            Metanet platform fee · {formatSatoshis(platformCharge)}
+          </Typography>
+          <Typography sx={{ fontWeight: 600 }}>
+            {Number.isSafeInteger(subtotal(amountInSats))
+              ? `Total ${formatSatoshis(subtotal(amountInSats))} before wallet fees`
+              : 'Enter a smaller amount.'}
+          </Typography>
+        </Box>
+      )}
       <Button
         className='send-payment-btn'
+        aria-describedby={amountInSats > 0 ? 'payment-cost' : undefined}
         type='submit'
         variant='contained'
-        disabled={isSending}
+        disabled={isSending || !Number.isSafeInteger(subtotal(amountInSats))}
         fullWidth
       >
         {isSending ? (

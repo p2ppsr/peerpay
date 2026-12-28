@@ -1,5 +1,6 @@
 import type { IncomingPayment } from '@bsv/message-box-client'
-import { peerPayClient } from './peerPayClient'
+import { peerPayClient, sendReturn } from './peerPayClient'
+import { canReturn, returnDeduction } from './paymentCosts'
 import { normalizePaymentTransaction, type PaymentTransactionFormat } from './paymentTransaction'
 
 export { InvalidPaymentTransactionError, normalizePaymentTransaction } from './paymentTransaction'
@@ -38,11 +39,6 @@ export async function acceptIncomingPayment(payment: IncomingPayment): Promise<P
   return prepared.format
 }
 
-export const returnDeduction = 1_000
-export function canReturn(amount: number) {
-  return Number.isSafeInteger(amount) && amount - returnDeduction >= 1_000
-}
-
 export async function rejectIncomingPayment(
   payment: IncomingPayment, onCredit?: () => void
 ): Promise<PaymentTransactionFormat> {
@@ -59,6 +55,6 @@ export async function rejectIncomingPayment(
   assertPaymentAccepted(result)
   // A successful credit is final even if the return loses its response.
   onCredit?.()
-  await peerPayClient.sendPayment({ recipient: prepared.payment.sender, amount: amount - returnDeduction })
+  await sendReturn({ recipient: prepared.payment.sender, amount: amount - returnDeduction })
   return prepared.format
 }

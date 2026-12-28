@@ -34,6 +34,8 @@ There are two independent npm projects, not an npm workspace. `frontend/package-
 | `react-toastify` | Outcome notifications. |
 | `@p2ppsr/lars` / `@p2ppsr/cars-cli` | Root local/cloud orchestration. |
 
+The frontend pins `@babbage/go` and scopes an SDK override to its funding dependency, `satoshi-shop-client`. Vite resolves both CommonJS and ES module consumers to the same SDK entry. [Funding tests](../frontend/src/utils/fundingCompatibility.test.ts) exercise the shop’s RPC, internalization and acknowledgement paths using a local transport stub. The [wallet request test](../frontend/src/utils/ActualFee.test.ts) guards the amount displayed to a customer against the real production adapter’s unsigned proposal.
+
 From `frontend/`:
 
 ```sh

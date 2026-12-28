@@ -8,7 +8,9 @@ import { toast } from 'react-toastify'
 import { IdentityCard } from '@bsv/identity-react'
 import { playSfx } from '../utils/sfx'
 import SatoshiAmount, { formatSatoshis } from './SatoshiAmount'
-import { acceptIncomingPayment, rejectIncomingPayment, canReturn, returnDeduction } from '../utils/paymentCompatibility'
+import { acceptIncomingPayment, rejectIncomingPayment } from '../utils/paymentCompatibility'
+import { canReturn, returnDeduction } from '../utils/paymentCosts'
+import { pendingReview, creationRefusal } from '../utils/paymentReview'
 import { amountBand, reportTelemetryError, reportTelemetryEvent } from '../utils/telemetry'
 
 interface PaymentListProps {
@@ -16,11 +18,14 @@ interface PaymentListProps {
   onUpdatePayments: (payment: IncomingPayment) => void
   onBusy: (busy: boolean) => void
   onReturnUnconfirmed: () => void
+  returningDisabled: boolean
   isBulkAccepting: boolean
 }
 
+const pendingReturn = pendingReview('return')
+
 const PaymentList: React.FC<PaymentListProps> = ({
-  payments, onUpdatePayments, onBusy, onReturnUnconfirmed, isBulkAccepting
+  payments, onUpdatePayments, onBusy, onReturnUnconfirmed, returningDisabled, isBulkAccepting
 }) => {
   const [processing, setProcessing] = useState<{ id: string, action: 'accept' | 'reject' } | null>(null)
   const [review, setReview] = useState<IncomingPayment | null>(null)
@@ -34,6 +39,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
     let credited = false
     const finish = () => {
       credited = true
+      if (action === 'reject') pendingReturn.set(true)
       onUpdatePayments(payment)
     }
     try {
@@ -45,7 +51,8 @@ const PaymentList: React.FC<PaymentListProps> = ({
         toast.success('Payment accepted.')
         void playSfx('receive')
       } else {
-        toast.info('Return sent.')
+        pendingReturn.set(false)
+        toast.info('Payment accepted and return sent.')
         void playSfx('reject')
       }
       reportTelemetryEvent(`payment.${action}_succeeded`, {
@@ -53,8 +60,17 @@ const PaymentList: React.FC<PaymentListProps> = ({
         context: { amountBand: amountBand(payment.token.amount) }
       })
     } catch (error) {
-      if (credited && action === 'reject') onReturnUnconfirmed()
-      else toast.error('Payment unconfirmed. Check your wallet history before trying again.')
+      if (credited && action === 'reject') {
+        const refusal = creationRefusal(error)
+        if (refusal) {
+          pendingReturn.set(false)
+          toast.error(`Payment accepted. Return not sent. ${refusal}`, { autoClose: false })
+        } else {
+          onReturnUnconfirmed()
+        }
+      } else {
+        toast.error('Wallet credit unconfirmed. Check wallet history before trying again.')
+      }
       reportTelemetryError(`payment.${action}_failed`, error, {
         surface: 'inbox', context: { amountBand: amountBand(payment.token.amount) }
       })
@@ -83,12 +99,13 @@ const PaymentList: React.FC<PaymentListProps> = ({
           return (
             <ListItem
               key={payment.messageId}
+              aria-busy={Boolean(processingThis)}
               sx={{
                 display: 'block', py: 1.6, px: 2,
                 borderBottom: index < payments.length - 1 ? '1px solid rgba(168, 205, 242, 0.13)' : 'none'
               }}
             >
-              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Box id={`sender-${index}`} sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                 <Box sx={{
                   flex: '1 1 15rem', minWidth: 0, overflowWrap: 'anywhere',
                   '& .MuiTypography-h6': { color: 'text.primary !important' },
@@ -104,10 +121,11 @@ const PaymentList: React.FC<PaymentListProps> = ({
               <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', mt: 1.5, gap: 1, justifyContent: 'flex-end' }}>
                 {!returnable && (
                   <Typography variant='body2' color='text.secondary' sx={{ flex: '1 1 100%' }}>
-                    Too small to return after fees. You can still accept it.
+                    You can accept this payment. Returning it requires at least 2,000 sats.
                   </Typography>
                 )}
                 <Button
+                  aria-describedby={`sender-${index}`}
                   onClick={() => processPayment(payment, 'accept')}
                   variant='contained' disabled={busy} sx={{ minHeight: 44 }}
                 >
@@ -115,11 +133,12 @@ const PaymentList: React.FC<PaymentListProps> = ({
                   Accept
                 </Button>
                 <Button
+                  aria-describedby={`sender-${index}`} aria-haspopup='dialog'
                   onClick={() => setReview(payment)}
-                  variant='outlined' disabled={busy || !returnable} sx={{ minHeight: 44 }}
+                  variant='outlined' disabled={busy || returningDisabled || !returnable} sx={{ minHeight: 44 }}
                 >
                   {processingThis === 'reject' && <CircularProgress size={16} color='inherit' sx={{ mr: 1 }} />}
-                  Reject
+                  Return
                 </Button>
               </Box>
             </ListItem>
@@ -127,13 +146,15 @@ const PaymentList: React.FC<PaymentListProps> = ({
         })}
       </List>
       {review && (
-        <Dialog open onClose={() => setReview(null)} aria-labelledby='return-title' aria-describedby='return-details'>
+        <Dialog open onClose={() => setReview(null)} aria-labelledby='return-title' aria-describedby='return-details return-cost'>
           <DialogTitle id='return-title'>Return payment to sender?</DialogTitle>
           <DialogContent>
             <DialogContentText id='return-details'>
-              Your wallet will accept {formatSatoshis(review.token.amount)} and send back{' '}
-              {formatSatoshis(review.token.amount - returnDeduction)}. You keep{' '}
-              {formatSatoshis(returnDeduction)} before wallet fees.
+              You’ll receive {formatSatoshis(review.token.amount)} and return {formatSatoshis(review.token.amount - returnDeduction)}.
+              No platform fee applies.
+            </DialogContentText>
+            <DialogContentText id='return-cost' sx={{ mt: 1, color: 'text.primary', fontWeight: 600 }}>
+              You keep {formatSatoshis(returnDeduction)} before wallet fees.
             </DialogContentText>
           </DialogContent>
           <DialogActions sx={{ flexWrap: 'wrap', gap: 1, p: 2 }}>
