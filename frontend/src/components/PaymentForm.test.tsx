@@ -3,9 +3,11 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import PaymentForm from './PaymentForm'
+import * as costs from '../utils/paymentCosts'
+import { SendUnavailable } from '../utils/paymentReview'
 
 const send = vi.hoisted(() => vi.fn())
-vi.mock('../utils/peerPayClient', () => ({ peerPayClient: { sendLivePayment: send } }))
+vi.mock('../utils/peerPayClient', () => ({ sendPayment: send }))
 vi.mock('../utils/telemetry', () => ({ reportTelemetryEvent: vi.fn(), reportTelemetryError: vi.fn(), amountBand: vi.fn() }))
 vi.mock('../utils/sfx', () => ({ playSfx: vi.fn() }))
 vi.mock('./ContactModal', () => ({ default: () => null }))
@@ -50,8 +52,8 @@ it('sends once even if the form is submitted twice before React repaints', async
   send.mockReturnValue(receipt.promise)
   await prepare()
   const cost = document.querySelector('#payment-cost')!.textContent
-  expect(cost).toContain('103,301 sats')
-  expect(cost).toContain('Total 108,301 sats before wallet fees')
+  expect(cost).not.toMatch(/platform|103,301/i)
+  expect(cost).toContain('Total 5,000 sats before wallet fees')
   expect(send).not.toHaveBeenCalled()
   await act(async () => {
     const form = document.querySelector('form')!
@@ -62,6 +64,7 @@ it('sends once even if the form is submitted twice before React repaints', async
   await act(async () => receipt.resolve())
   expect(onSend).toHaveBeenCalledOnce()
   expect(document.body.textContent).toMatch(/recipient.*accept/i)
+  expect(document.body.textContent).toContain('Your total was 5,000 sats before wallet fees')
   await act(async () => root.unmount())
   await mount()
   expect(button('Send Payment')).toBeDefined()
@@ -103,4 +106,28 @@ it.each([
   expect(button('Send Payment')?.disabled).toBe(false)
   expect(onSend).not.toHaveBeenCalled()
   expect(send).toHaveBeenCalledOnce()
+})
+
+it('itemizes the hosted fee and shows the same total before and after approval', async () => {
+  vi.spyOn(costs, 'platformCharge', 'get').mockReturnValue(103_301)
+  vi.spyOn(costs, 'subtotal').mockImplementation(amount => amount + costs.platformCharge)
+  send.mockResolvedValueOnce(undefined)
+  await prepare()
+  const cost = document.querySelector('#payment-cost')!.textContent
+  expect(cost).toContain('Metanet platform fee · 103,301 sats')
+  expect(cost).toContain('Total 108,301 sats before wallet fees')
+  expect(button('Send Payment')?.getAttribute('aria-describedby')).toBe('payment-cost')
+  await act(async () => button('Send Payment')!.click())
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ amount: 5000 }))
+  expect(document.body.textContent).toContain('Your total was 108,301 sats before wallet fees')
+})
+
+it('distinguishes a failed hosted module load from an uncertain payment', async () => {
+  send.mockRejectedValueOnce(new SendUnavailable())
+  await prepare()
+  await act(async () => button('Send Payment')!.click())
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('No payment was sent')
+  expect(button('Send Payment')?.disabled).toBe(false)
+  expect(sessionStorage.length).toBe(0)
+  expect(onSend).not.toHaveBeenCalled()
 })

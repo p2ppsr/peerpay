@@ -1,30 +1,24 @@
 import { CompatiblePeerPayClient } from './CompatiblePeerPayClient'
-import BabbageGo from '@babbage/go'
 import constants from './constants'
 import { WalletClient } from '@bsv/sdk'
 import type { PaymentParams } from '@bsv/message-box-client'
 import { withPortableCreateActionResults } from './walletCompatibility'
+import { platformCharge } from './paymentCosts'
+import { SendUnavailable } from './paymentReview'
 
 const wallet = withPortableCreateActionResults(new WalletClient())
-const options = {
-  messageBoxHost: constants.messageboxURL,
-  enableLogging: false
-}
 
-const babbageGo = new BabbageGo(wallet, {
-  advanced: { supportMetanetDevelopers: true },
-  hangOnWalletErrors: false,
-  walletUnavailable: {
-    title: 'Instant, secure payments.'
-  }
+// Inbox, credits and returns always use the plain wallet, even during a send.
+export const peerPayClient = new CompatiblePeerPayClient({
+  messageBoxHost: constants.messageboxURL, walletClient: wallet, enableLogging: false
 })
+export const sendReturn = (payment: PaymentParams) => peerPayClient.sendPayment(payment)
 
-const peerPayClient = new CompatiblePeerPayClient({ ...options, walletClient: babbageGo })
-
-// Only the outgoing leg of a confirmed return uses this path. Keep the same
-// wallet identity and routing without adding a contribution or a funding modal.
-// Never toggle the ordinary send client's policy while another call is pending.
-const returns = new CompatiblePeerPayClient({ ...options, walletClient: wallet })
-const sendReturn = (payment: PaymentParams) => returns.sendPayment(payment)
-
-export { babbageGo, peerPayClient, sendReturn }
+export async function sendPayment(payment: PaymentParams) {
+  if (!platformCharge) return peerPayClient.sendLivePayment(payment)
+  // A module load failure precedes any wallet call. Never fall back to a different price.
+  const { sendHostedPayment } = await import('./hostedSender').catch(() => {
+    throw new SendUnavailable()
+  })
+  return sendHostedPayment(payment, wallet, peerPayClient)
+}

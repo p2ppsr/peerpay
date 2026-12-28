@@ -10,7 +10,7 @@ import {
 import { toast } from 'react-toastify'
 import { DisplayableIdentity } from '@bsv/sdk'
 import ContactModal from './ContactModal'
-import { peerPayClient } from '../utils/peerPayClient'
+import { sendPayment } from '../utils/peerPayClient'
 import { playSfx } from '../utils/sfx'
 import SatoshiAmount, { formatSatoshis } from './SatoshiAmount'
 import { creationRefusal, pendingReview } from '../utils/paymentReview'
@@ -99,7 +99,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
     })
 
     try {
-      await peerPayClient.sendLivePayment({ recipient: finalRecipientKey, amount: amountInSats })
+      await sendPayment({ recipient: finalRecipientKey, amount: amountInSats })
     } catch (error) {
       const reason = creationRefusal(error)
       if (reason) {
@@ -281,9 +281,11 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
 
       {amountInSats > 0 && (
         <Box aria-live='polite' id='payment-cost' sx={{ overflowWrap: 'anywhere' }}>
-          <Typography variant='body2' color='text.secondary'>
-            Metanet platform fee · {formatSatoshis(platformCharge)}
-          </Typography>
+          {platformCharge > 0 && (
+            <Typography variant='body2' color='text.secondary'>
+              Metanet platform fee · {formatSatoshis(platformCharge)}
+            </Typography>
+          )}
           <Typography sx={{ fontWeight: 600 }}>
             {Number.isSafeInteger(subtotal(amountInSats))
               ? `Total ${formatSatoshis(subtotal(amountInSats))} before wallet fees`

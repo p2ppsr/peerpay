@@ -9,7 +9,7 @@ This walkthrough demonstrates identity selection, encrypted payment delivery, wa
 1. Run the [frontend quick start](../README.md#quick-start), or open the [hosted PeerPay app](https://peerpay.metanet.app/).
 2. Prepare two distinct, unlocked BRC-100 wallet identities, Alice and Bob. Two tabs connected to one wallet identity do not demonstrate two-party payment. Prefer separate devices or independently configured wallet profiles.
 3. Confirm each wallet is reachable from its browser/WebView, uses the intended network, and has the required permissions. Alice needs funds for the agreed payment and applicable fees; Bob may need funds for wallet actions such as contact writes or host setup.
-4. Use a small agreed amount, for example **100 sats** if supported by the wallet/service policy, plus fee headroom. The checked-in environment uses public Message Box infrastructure and mainnet deployment settings. This can move real funds.
+4. For a **100-sat** payment, check that the total before wallet fees is **100 sats** on localhost or a self-hosted copy and **103,401 sats** on the official app. Confirm the total with Alice before proceeding. The checked-in environment uses public Message Box infrastructure and mainnet deployment settings. This can move real funds.
 5. Exchange Bob's **public identity key** through a trusted channel. Do not exchange private keys or recovery phrases. Prepare Bob's identity QR using his wallet if it offers one.
 6. Record app commit/version, wallet/browser versions, network, and the expected roles. Keep any detailed transaction evidence private; use sanitized role labels in a public demo.
 
@@ -58,7 +58,7 @@ Contact removal is optional and can involve a wallet action. It removes the acti
 
 For **Accept All**, first prepare a small known set of pending demo payments. Explain that processing is sequential and partial success is possible. Record each outcome rather than assuming the whole group is one atomic operation.
 
-For **Return**, read [the exact policy](concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo) with the participants first. Below 2,000 sats Return is disabled and Accept stays available. At or above 2,000 sats it accepts the payment before requesting a new refund of `amount - 1,000` sats. The ordinary Send action adds 103,301 sats for the Metanet platform. Confirm that Return has no platform fee and states the 1,000 sats retained before wallet fees. Verify both wallets and the returned inbox message. This is not an undo operation; do not use it as casual demo cleanup.
+For **Return**, read [the exact policy](concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo) with the participants first. Below 2,000 sats Return is disabled and Accept stays available. At or above 2,000 sats it accepts the payment before requesting a new refund of `amount - 1,000` sats. Confirm that Return has no platform fee and states the 1,000 sats retained before wallet fees. Verify both wallets and the returned inbox message. This is not an undo operation; do not use it as casual demo cleanup.
 
 ## When a step fails
 

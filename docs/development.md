@@ -29,7 +29,7 @@ There are two independent npm projects, not an npm workspace. `frontend/package-
 | `@bsv/sdk` | Wallet, identity, transaction, remittance, and cryptographic primitives. |
 | `@bsv/message-box-client` | Peer payment and message transport client. |
 | `@bsv/identity-react` / `@bsv/uhrp-react` | Identity discovery/display and hash-addressed media. |
-| `@babbage/go` | Wallet integration/onboarding wrapper. |
+| `@babbage/go` | Loaded only for ordinary sends on the two official HTTPS origins. Local and self-hosted copies use the wallet directly. |
 | `qr-scanner` / `qrcode` | Camera decoding / QR generation helpers. |
 | `react-toastify` | Outcome notifications. |
 | `@p2ppsr/lars` / `@p2ppsr/cars-cli` | Root local/cloud orchestration. |

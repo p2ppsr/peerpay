@@ -8,7 +8,8 @@
 flowchart LR
     UI[React application] --> PC[PeerPayClient]
     UI --> ID[Identity React and IdentityClient]
-    PC --> BG[BabbageGo]
+    PC -->|Official site sends only| BG[BabbageGo]
+    PC -->|All other operations| BC
     BG --> BC[Portable createAction adapter]
     BC --> WC[WalletClient]
     WC --> W[BRC-100 wallet]
@@ -39,7 +40,7 @@ Static hosting delivers HTML, CSS, and JavaScript. It does not keep PeerPay acco
 | [App.tsx](../frontend/src/App.tsx), [useInbox.ts](../frontend/src/utils/useInbox.ts) | Inbox, live subscription, retries, duplicate suppression, recent sends and sequential Accept All. |
 | [peerPayClient.ts](../frontend/src/utils/peerPayClient.ts), [CompatiblePeerPayClient.ts](../frontend/src/utils/CompatiblePeerPayClient.ts) | Wallet and client composition, read-only inbox and legacy message conversion. |
 | [constants.ts](../frontend/src/utils/constants.ts) | Message Box host selection. |
-| [PaymentForm.tsx](../frontend/src/components/PaymentForm.tsx) | Recipient selection, integer amount validation, `sendLivePayment`. |
+| [PaymentForm.tsx](../frontend/src/components/PaymentForm.tsx) | Recipient selection, integer amount validation, total before wallet fees and send confirmation. |
 | [PaymentList.tsx](../frontend/src/components/PaymentList.tsx) | Row controls, shared busy state and return confirmation. |
 | [paymentCosts.ts](../frontend/src/utils/paymentCosts.ts), [paymentReview.ts](../frontend/src/utils/paymentReview.ts) | Amount disclosure, pre-sign refusal handling and interrupted payment reminders. |
 | [paymentCompatibility.ts](../frontend/src/utils/paymentCompatibility.ts) | Prepare/accept/reject boundary and acceptance-result check. |
@@ -66,7 +67,7 @@ These components are source modules, not an exported npm API.
 | `SatoshiInput` | `onSatoshisChange(number \| null)` | Own text state; invalid/empty input yields `null`. |
 | `SatoshiAmount` | `amount: number` | Pure formatting for nonnegative safe integers. |
 
-Contact clients and identity components use their default wallet integration; they do not receive the `babbageGo` instance from the payment singleton. If you introduce dependency injection or wallet switching, wire **both** payment and identity paths deliberately.
+Contacts and identity components use their default wallet integration. The [Go wrapper](../frontend/src/utils/hostedSender.ts) is confined to official site sends. If you introduce dependency injection or wallet switching, wire **both** payment and identity paths deliberately.
 
 ## Where data lives
 

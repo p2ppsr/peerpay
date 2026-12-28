@@ -89,7 +89,9 @@ The client libraries perform most arrows; the React components orchestrate the u
 4. On Bob's side, observe the incoming row and choose **Accept**. Confirm the wallet records the received output and the row is removed.
 5. Reload both apps: wallet-backed data survives; Alice's in-memory recent-send list does not.
 
-Use the [full demo script](docs/demo.md) for expected results, delayed delivery, contact/QR demonstrations, and how to handle ambiguous failures. **Check the total before sending.** [Babbage Go](https://github.com/p2ppsr/babbage-go) adds a 103,301-sat Metanet platform charge to ordinary sends. Returns have no platform fee. Wallet fees are additional. **Return** is disabled below 2,000 sats. For larger amounts, confirm the net cost before the wallet accepts and sends back `amount - 1,000`. This policy and its failure boundaries are explained [here](docs/concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo).
+Use the [full demo script](docs/demo.md) for expected results, delayed delivery, contact/QR demonstrations, and how to handle ambiguous failures. **Check the total before sending.** On the [two official HTTPS origins](frontend/src/utils/paymentCosts.ts), ordinary sends include a 103,301-sat Metanet platform fee through [Babbage Go](https://github.com/p2ppsr/babbage-go). Localhost and self-hosted copies use the wallet directly with no platform fee. Returns carry no platform fee anywhere. Wallet fees may still apply.
+
+**Return** is disabled below 2,000 sats. For larger amounts, confirm the net cost before the wallet accepts and sends back `amount - 1,000`. This policy and its failure boundaries are explained [here](docs/concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo).
 
 ## The concepts, with code to inspect
 

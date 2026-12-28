@@ -6,28 +6,16 @@
 
 A wallet is a capability provider. The application requests actions; the wallet mediates permission and holds the keys. `WalletClient` exposes the interface to the browser application. The concrete transport and approval UI depend on the installed wallet/host environment.
 
-PeerPay constructs one payment client in [peerPayClient.ts](../../frontend/src/utils/peerPayClient.ts):
+The [shared client](../../frontend/src/utils/peerPayClient.ts) uses the wallet directly for the inbox, acceptance, returns and all starter sends. Its [portable-result adapter](../../frontend/src/utils/walletCompatibility.ts) normalizes results from `createAction`. To review the amount without requesting a payment, use the same helper as the form.
 
 ```ts
-import { WalletClient } from '@bsv/sdk'
-import { PeerPayClient } from '@bsv/message-box-client'
-import BabbageGo from '@babbage/go'
-import { withPortableCreateActionResults } from './walletCompatibility'
-import constants from './constants'
+import { platformCharge, subtotal } from './paymentCosts'
 
-const wallet = new BabbageGo(
-  withPortableCreateActionResults(new WalletClient()),
-  { walletUnavailable: { title: 'Instant, secure payments.' } }
-)
-
-const client = new PeerPayClient({
-  messageBoxHost: constants.messageboxURL,
-  walletClient: wallet,
-  enableLogging: false
-})
+const amount = 5000
+const review = { amount, platformCharge, totalBeforeWalletFees: subtotal(amount) }
 ```
 
-This excerpt belongs in the same utility directory as the referenced imports. Prefer the existing exported singleton when changing this app. BabbageGo provides wallet-facing onboarding/availability handling; it does not make the browser a wallet. The portable-result adapter handles representation differences at `createAction`'s return boundary.
+The form calls the app’s `sendPayment` helper only after the user chooses Send. It uses the client’s `sendLivePayment` for delivery. On official origins the app loads a [send-only Go wrapper](../../frontend/src/utils/hostedSender.ts) and reuses the existing authenticated connection. If the module fails to load, no wallet request is made. Keep the shared wallet plain so a return cannot pick up the send fee.
 
 Through its libraries, the app relies on wallet public-key derivation, encryption/decryption, authentication, transaction creation, internalization, and contact storage operations. [BRC-100](https://github.com/bsv-blockchain/BRCs/blob/master/wallet/0100.md) specifies the interface. A wallet permission refusal should be handled as a failed operation, not worked around by embedding a private key in frontend code.
 
@@ -47,7 +35,9 @@ A transaction consumes earlier outputs and creates new outputs. An outpoint iden
 
 PeerPay accepts positive safe-integer **satoshis**, not decimal BSV or fiat. [SatoshiInput.tsx](../../frontend/src/components/SatoshiInput.tsx) accepts digits only and checks `Number.isSafeInteger`. `PaymentForm` validates again before sending. Display uses locale grouping and rejects fractional, negative, or unsafe numbers. There is no exchange-rate dependency. For example, enter `100`, not `0.000001` or `1e2`.
 
-PeerPay uses Babbage Go’s 103,301-sat Metanet platform contribution on ordinary sends. Returns use the same underlying wallet directly and incur no platform charge. For a 5,000-sat send, the recipient amount plus platform fee is 108,301 sats before wallet fees. [ActualFee.test.ts](../../frontend/src/utils/ActualFee.test.ts) checks the amount sent to the unsigned wallet approval boundary.
+Only ordinary sends on `https://peerpay.metanet.app` and `https://frontend.f1dc9a42ebab03915c809881f75d7e09.projects.babbage.systems` include the 103,301-sat Metanet platform fee. The [policy](../../frontend/src/utils/paymentCosts.ts) uses the browser’s exact HTTPS origin. Using the same Message Box host has no effect.
+
+For a 5,000-sat send, the official app requests 108,301 sats before wallet fees. A local or independently hosted starter requests 5,000 sats before wallet fees. In both cases the recipient gets 5,000 sats. [ActualFee.test.ts](../../frontend/src/utils/ActualFee.test.ts) checks unsigned wallet outputs for both official sites, local builds, alternate ports and lookalike domains, and verifies that returns never include the platform payment.
 
 Safe-integer validation prevents JavaScript precision loss; it does not establish available balance, fee sufficiency, or wallet policy approval.
 
