@@ -100,8 +100,8 @@ jobs:
       - name: Install locked deployment dependencies
         run: npm ci
 
-      - name: Install current CARS CLI
-        run: npm install --global @p2ppsr/cars-cli@latest
+      - name: Install qualified CARS CLI
+        run: npm install --global @p2ppsr/cars-cli@1.2.35
 
       - name: Build CARS artifact with the verified dependency lock
         run: |
