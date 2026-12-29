@@ -59,7 +59,7 @@ These components are source modules, not an exported npm API.
 | Component | Inputs/callbacks | Coupling |
 | --- | --- | --- |
 | `PaymentForm` | `onSend(amount: number, recipient: string)` | Calls the shared client; callback runs after send resolves. |
-| `PaymentList` | `payments`, `onUpdatePayments(payment)`, `onBusy`, `onReturnUnconfirmed`, `returningDisabled`, `isBulkAccepting` | Reports positive credits and uncertain returns separately. |
+| `PaymentList` | `payments`, `paymentKey(payment)`, `onUpdatePayments(payment)`, `onBusy`, `onReturnUnconfirmed`, `returningDisabled`, `isBulkAccepting` | Reports positive credits and uncertain returns separately. |
 | `RecentlySentList` | `payments: SentPayment[]` | Displays parent-owned in-memory history. |
 | `ContactModal` | `open`, `onClose`, `onContactSelected`, `openMode?` | Own `IdentityClient`; mode is `contacts` or `scan`. |
 | `ContactSelector` | `onContactSelected`, `selectedContactKey?`, `searchQuery?` | Own `IdentityClient`; loads contacts and filters them locally. |

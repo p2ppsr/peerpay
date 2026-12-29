@@ -314,7 +314,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
       >
         {isSending ? (
           <>
-            <CircularProgress size={20} color='inherit' sx={{ mr: 1 }} />
+            <CircularProgress aria-hidden size={20} color='inherit' sx={{ mr: 1 }} />
             Sending...
           </>
         ) : 'Send Payment'}

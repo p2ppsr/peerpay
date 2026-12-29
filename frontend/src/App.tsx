@@ -25,7 +25,7 @@ export interface SentPayment {
 const pendingReturn = pendingReview('return')
 
 const App: React.FC = () => {
-  const { payments, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
+  const { payments, paymentKey, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
   const walletReady = inboxStatus !== 'connecting' && inboxStatus !== 'disconnected'
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
@@ -113,7 +113,7 @@ const App: React.FC = () => {
         )}
 
         <Paper hidden={!walletReady && !returnUnconfirmed} className='peerpay-panel peerpay-section'>
-          <Typography variant='h6' component='h2' className='peerpay-section-title'>
+          <Typography id='incoming-payments' tabIndex={-1} variant='h6' component='h2' className='peerpay-section-title'>
             Incoming Payments
           </Typography>
           {payments.length > 1 && (
@@ -144,7 +144,7 @@ const App: React.FC = () => {
               >
                 {bulkAccepting ? (
                   <>
-                    <CircularProgress size={16} color='inherit' sx={{ mr: 1 }} />
+                    <CircularProgress aria-hidden size={16} color='inherit' sx={{ mr: 1 }} />
                     Accepting...
                   </>
                 ) : `Accept All (${payments.length})`}
@@ -176,9 +176,10 @@ const App: React.FC = () => {
               </Box>
             </Alert>
           )}
-          {((inboxStatus === 'ready' && !liveFailed && !unreadable) || payments.length > 0) && (
+          {paymentKey && ((inboxStatus === 'ready' && !liveFailed && !unreadable) || payments.length > 0) && (
             <PaymentList
               payments={payments}
+              paymentKey={paymentKey}
               onUpdatePayments={finish}
               onBusy={setRowBusy}
               onReturnUnconfirmed={setReturnUnconfirmed}

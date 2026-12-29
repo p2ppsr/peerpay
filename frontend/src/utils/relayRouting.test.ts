@@ -25,6 +25,8 @@ async function fixture(host: string, network: 'testnet' | 'mainnet') {
   vi.stubGlobal('location', location)
   vi.stubGlobal('window', { location })
   vi.stubGlobal('origin', location.origin)
+  const key = vi.spyOn(WalletClient.prototype, 'getPublicKey')
+    .mockResolvedValue({ publicKey: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' })
   const getNetwork = vi.spyOn(WalletClient.prototype, 'getNetwork').mockResolvedValue({ network })
   const checkpoint = vi.spyOn(WalletClient.prototype, 'getHeaderForHeight').mockResolvedValue({ header })
   const send = vi.spyOn(PeerPayClient.prototype, 'sendLivePayment').mockResolvedValue()
@@ -32,7 +34,7 @@ async function fixture(host: string, network: 'testnet' | 'mainnet') {
   const credit = vi.spyOn(PeerPayClient.prototype, 'acceptPayment').mockResolvedValue({ paymentResult: { accepted: true } })
   const { default: profile } = await import('./constants')
   const app = await import('./peerPayClient')
-  return { ...app, profile, checkpoint, getNetwork, send, returning, credit }
+  return { ...app, profile, checkpoint, getNetwork, key, send, returning, credit }
 }
 
 it.each(['staging.example', 'staging-peerpay.example'])('pins the TTN relay for both directions on %s', async host => {
@@ -83,4 +85,26 @@ it('checks a staging wallet again before each operation and distinguishes an una
   expect(send).not.toHaveBeenCalled()
   expect(returning).not.toHaveBeenCalled()
   expect(credit).not.toHaveBeenCalled()
+})
+
+it('stops before the next wallet action if the user has changed profiles since connecting', async () => {
+  const { peerPayClient, sendPayment, sendReturn, send, returning, credit, key } = await fixture('localhost', 'mainnet')
+  await peerPayClient.getIdentityKey()
+  key.mockResolvedValue({ publicKey: '0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' })
+  await expect(sendReturn(payment)).rejects.toThrow('profile')
+  await expect(sendPayment(payment)).rejects.toThrow('profile')
+  await expect(peerPayClient.acceptPayment(notice)).rejects.toThrow('profile')
+  expect(returning).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+  expect(credit).not.toHaveBeenCalled()
+})
+
+it('preserves a confirmed credit but stops a return if the profile changes before funding', async () => {
+  const { peerPayClient, sendReturn, returning, credit, key } = await fixture('staging.example', 'testnet')
+  await peerPayClient.getIdentityKey()
+  await peerPayClient.acceptPayment(notice)
+  expect(credit).toHaveBeenCalledOnce()
+  key.mockResolvedValue({ publicKey: '0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' })
+  await expect(sendReturn(payment)).rejects.toThrow('profile')
+  expect(returning).not.toHaveBeenCalled()
 })

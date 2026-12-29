@@ -35,13 +35,28 @@ async function checkWalletNetwork() {
   }
 }
 
-// Recheck on user action in case the wallet changed since the inbox opened.
+// The inbox keeps the connected identity. A same-network profile change
+// must also stop a return between accepting the credit and funding the refund.
+async function checkWalletForPayment() {
+  await checkWalletNetwork()
+  try {
+    const connected = await peerPayClient.getIdentityKey()
+    const { publicKey } = await wallet.getPublicKey({ identityKey: true })
+    if (publicKey.toLowerCase() !== connected.toLowerCase()) {
+      throw new WalletNetworkError('Wallet profile changed. Reload PeerPay to use the current profile.')
+    }
+  } catch (error) {
+    if (error instanceof WalletNetworkError) throw error
+    throw new WalletNetworkError('Couldn’t verify your wallet profile. Reconnect and try again.')
+  }
+}
+
 // Keep the exact SDK object and its fresh authenticated lookup on acceptance.
 class AppPeerPayClient extends CompatiblePeerPayClient {
   override readonly receiptNetwork = checkWalletNetwork
 
   override async acceptPayment(payment: IncomingPayment) {
-    await checkWalletNetwork()
+    await checkWalletForPayment()
     return super.acceptPayment(payment)
   }
 }
@@ -52,12 +67,12 @@ export const peerPayClient = new AppPeerPayClient({
 })
 
 export async function sendReturn(payment: PaymentParams) {
-  await checkWalletNetwork()
+  await checkWalletForPayment()
   return peerPayClient.sendPayment(payment, pinnedRelay)
 }
 
 export async function sendPayment(payment: PaymentParams) {
-  await checkWalletNetwork()
+  await checkWalletForPayment()
   if (!platformCharge) return peerPayClient.sendLivePayment(payment, pinnedRelay)
   // A module load failure precedes any wallet call. Never fall back to a different price.
   const { sendHostedPayment } = await import('./hostedSender').catch(() => {

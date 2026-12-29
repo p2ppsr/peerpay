@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   List, ListItem, Button, Box, Typography, CircularProgress,
   Dialog, DialogActions, DialogTitle, DialogContent, DialogContentText
@@ -15,6 +15,7 @@ import { amountBand, reportTelemetryError, reportTelemetryEvent } from '../utils
 
 interface PaymentListProps {
   payments: IncomingPayment[]
+  paymentKey: (payment: IncomingPayment) => string
   onUpdatePayments: (payment: IncomingPayment) => void
   onBusy: (busy: boolean) => void
   onReturnUnconfirmed: (marker: string) => void
@@ -25,15 +26,28 @@ interface PaymentListProps {
 const pendingReturn = pendingReview('return')
 
 const PaymentList: React.FC<PaymentListProps> = ({
-  payments, onUpdatePayments, onBusy, onReturnUnconfirmed, returningDisabled, isBulkAccepting
+  payments, paymentKey, onUpdatePayments, onBusy, onReturnUnconfirmed, returningDisabled, isBulkAccepting
 }) => {
   const [processing, setProcessing] = useState<{ id: string, action: 'accept' | 'reject' } | null>(null)
-  const [review, setReview] = useState<IncomingPayment | null>(null)
+  const [selection, setSelection] = useState<{ key: string, amount: number } | null>(null)
+  // Relay IDs can be reused. Keep the reviewed output, using its freshest
+  // authenticated proof, and require a new choice if it disappears or changes.
+  const review = selection && payments.find(payment =>
+    paymentKey(payment) === selection.key && payment.token.amount === selection.amount
+  )
+  useEffect(() => {
+    if (selection && !review) {
+      setSelection(null)
+      // The button that opened the dialog may no longer exist.
+      document.getElementById('incoming-payments')?.focus()
+      toast.info('This payment changed. Check your inbox before returning anything.')
+    }
+  }, [selection, review])
   const busy = isBulkAccepting || processing !== null
 
   const processPayment = async (payment: IncomingPayment, action: 'accept' | 'reject') => {
     if (busy) return
-    setReview(null)
+    setSelection(null)
     const attempt = action === 'reject' ? pendingReturn.begin() : undefined
     if (attempt && !attempt.marker) {
       if (attempt.pending) onReturnUnconfirmed(attempt.pending)
@@ -41,7 +55,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
       return
     }
     onBusy(true)
-    setProcessing({ id: payment.messageId, action })
+    setProcessing({ id: paymentKey(payment), action })
     let credited = false
     const finish = () => {
       credited = true
@@ -100,11 +114,12 @@ const PaymentList: React.FC<PaymentListProps> = ({
     <>
       <List className='list-surface' sx={{ p: 0 }}>
         {payments.map((payment, index) => {
-          const processingThis = processing?.id === payment.messageId && processing.action
+          const key = paymentKey(payment)
+          const processingThis = processing?.id === key && processing.action
           const returnable = canReturn(payment.token.amount)
           return (
             <ListItem
-              key={payment.messageId}
+              key={key}
               aria-busy={Boolean(processingThis)}
               sx={{
                 display: 'block', py: 1.6, px: 2,
@@ -135,15 +150,15 @@ const PaymentList: React.FC<PaymentListProps> = ({
                   onClick={() => processPayment(payment, 'accept')}
                   variant='contained' disabled={busy} sx={{ minHeight: 44 }}
                 >
-                  {processingThis === 'accept' && <CircularProgress size={16} color='inherit' sx={{ mr: 1 }} />}
+                  {processingThis === 'accept' && <CircularProgress aria-label='Accepting payment' size={16} color='inherit' sx={{ mr: 1 }} />}
                   Accept
                 </Button>
                 <Button
                   aria-describedby={`sender-${index}`} aria-haspopup='dialog'
-                  onClick={() => setReview(payment)}
+                  onClick={() => setSelection({ key, amount: payment.token.amount })}
                   variant='outlined' disabled={busy || returningDisabled || !returnable} sx={{ minHeight: 44 }}
                 >
-                  {processingThis === 'reject' && <CircularProgress size={16} color='inherit' sx={{ mr: 1 }} />}
+                  {processingThis === 'reject' && <CircularProgress aria-label='Returning payment' size={16} color='inherit' sx={{ mr: 1 }} />}
                   Return
                 </Button>
               </Box>
@@ -152,7 +167,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
         })}
       </List>
       {review && (
-        <Dialog open onClose={() => setReview(null)} aria-labelledby='return-title' aria-describedby='return-details return-cost'>
+        <Dialog open onClose={() => setSelection(null)} aria-labelledby='return-title' aria-describedby='return-details return-cost'>
           <DialogTitle id='return-title'>Return payment to sender?</DialogTitle>
           <DialogContent>
             <DialogContentText id='return-details'>
@@ -164,7 +179,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
             </DialogContentText>
           </DialogContent>
           <DialogActions sx={{ flexWrap: 'wrap', gap: 1, p: 2 }}>
-            <Button autoFocus sx={{ minHeight: 44 }} onClick={() => setReview(null)}>Cancel</Button>
+            <Button autoFocus sx={{ minHeight: 44 }} onClick={() => setSelection(null)}>Cancel</Button>
             <Button variant='contained' disabled={busy} sx={{ minHeight: 44 }} onClick={() => processPayment(review, 'reject')}>
               Return {formatSatoshis(review.token.amount - returnDeduction)}
             </Button>

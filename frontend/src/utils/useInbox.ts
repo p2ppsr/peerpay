@@ -277,5 +277,5 @@ export function useInbox() {
     }
   }, [])
 
-  return { payments, inboxStatus, liveFailed, unreadable, connectionHint, refresh: () => refresh.current(), finish }
+  return { payments, paymentKey: completed.current?.id, inboxStatus, liveFailed, unreadable, connectionHint, refresh: () => refresh.current(), finish }
 }

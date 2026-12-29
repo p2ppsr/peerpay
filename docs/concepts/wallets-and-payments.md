@@ -74,6 +74,10 @@ The 1,000-sat deduction and 1,000-sat minimum refund are current library/applica
 
 A return of a 5,000-sat payment sends 4,000 sats back. The wallet credits 5,000 sats and returns 4,000, leaving 1,000 sats before wallet fees. Cancel the review to leave the notice untouched.
 
+PeerPay tracks incoming rows by sender and transaction output. If a different payment replaces one under review, the dialog closes. Check the updated inbox and choose the payment again. A refreshed proof for the same output and amount keeps the review open.
+
+PeerPay rechecks the connected profile and network before asking the wallet to send, accept or return funds. If you switch profiles after accepting a payment, PeerPay stops before requesting the return. Reload with the intended profile and check its history.
+
 The app records the credit before sending a return. If confirmation is lost, check wallet history and the original sender’s inbox before taking further action. A disappearing row alone cannot prove a return was received.
 
 For a basic demo, use **Accept**. If demonstrating a return, explain the policy first, record both wallets' outcomes, and never describe it as canceling or reversing a confirmed transaction.
