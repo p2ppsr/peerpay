@@ -46,12 +46,10 @@ This is an adapter pattern: contain representation differences at the external b
 
 1. Convert a supported byte representation and require nonempty bytes.
 2. Try `Transaction.fromAtomicBEEF(bytes)`. If it succeeds, preserve the bytes and report `atomic`.
-3. Otherwise try `Transaction.fromBEEF(bytes).toAtomicBEEF()`, then parse the result again. Report `legacy-converted` on success.
-4. If neither path succeeds, throw `InvalidPaymentTransactionError`.
+3. Otherwise parse a complete envelope with `Beef.fromBinaryStrict`. Reject duplicate transaction IDs. For plain BEEF, the last transaction must account for every other transaction through its dependencies. For a historical AtomicBEEF envelope with unrelated branches, use only the subject declared in the header and its own ancestry.
+4. Re-encode as AtomicBEEF and check the subject ID again. Report `legacy-converted` on success or throw `InvalidPaymentTransactionError`.
 
-The regression suite also covers a historical envelope with unrelated transaction branches: conversion preserves the subject transaction while pruning unrelated data. This is targeted backward compatibility, not a policy of accepting arbitrary malformed transaction packages.
-
-[paymentCompatibility.ts](../../frontend/src/utils/paymentCompatibility.ts) applies normalization before accept/reject. On failure, the row remains available rather than being removed as though acceptance succeeded.
+[CompatiblePeerPayClient.ts](../../frontend/src/utils/CompatiblePeerPayClient.ts) applies this conversion to decrypted notices before the SDK binds them to a relay and again on the authenticated reread. The message, payment and token objects carry that binding. Keep them intact when accepting or returning a payment. A changed, missing or duplicate payment on reread must stop before credit or acknowledgement.
 
 ## Learn it without a wallet
 
