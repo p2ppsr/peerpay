@@ -29,6 +29,7 @@ async function fixture(url: string, origin = new URL(url).origin) {
     messageId: 'notice', sender: recipient,
     token: { amount: 5000, transaction: tx.toAtomicBEEF(), customInstructions: { derivationPrefix: 'AQ==', derivationSuffix: 'Ag==' } }
   }
+  vi.spyOn(WalletClient.prototype, 'getNetwork').mockResolvedValue({ network: 'mainnet' })
   vi.spyOn(WalletClient.prototype, 'createHmac').mockResolvedValue({ hmac: Array(32).fill(4) })
   vi.spyOn(WalletClient.prototype, 'getPublicKey').mockResolvedValue({ publicKey: recipient })
   const create = vi.spyOn(WalletClient.prototype, 'createAction').mockRejectedValue({ code: 'WERR_UNAUTHORIZED' })

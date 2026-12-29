@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Hash, LockingScript, MerklePath, Transaction, Utils } from '@bsv/sdk'
 import type { IncomingPayment } from '@bsv/message-box-client'
 import App from './App'
+import { WalletNetworkError } from './utils/paymentReview'
 
 const client = vi.hoisted(() => ({
   listIncomingPaymentsPage: vi.fn(), init: vi.fn(), getIdentityKey: vi.fn(), receiptNetwork: vi.fn(),
@@ -471,6 +472,21 @@ it('offers one acceptance for simultaneous duplicate deliveries of a single outp
   expect(rows()).toHaveLength(0)
 })
 
+it('explains a network mismatch before caching the identity and lets the user switch wallets', async () => {
+  client.receiptNetwork.mockRejectedValueOnce(new WalletNetworkError('Switch to your Terra test wallet and reconnect.'))
+  await mount()
+  expect(document.querySelector('[role=status]')?.textContent).toContain('Switch to your Terra test wallet')
+  expect(client.init).not.toHaveBeenCalled()
+  expect(client.initializeConnection).not.toHaveBeenCalled()
+  expect(client.listIncomingPaymentsPage).not.toHaveBeenCalled()
+  await click('Connect wallet')
+  await act(async () => read.resolve([first]))
+  expect(rows()).toHaveLength(1)
+  expect(client.receiptNetwork).toHaveBeenCalledTimes(2)
+  expect(client.init).toHaveBeenCalledOnce()
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+})
+
 it.each(['init', 'getIdentityKey', 'receiptNetwork'] as const)('waits for explicit reconnect after a wallet %s failure', async method => {
   vi.useFakeTimers()
   client[method].mockRejectedValueOnce(new Error('private wallet detail'))
@@ -486,7 +502,7 @@ it.each(['init', 'getIdentityKey', 'receiptNetwork'] as const)('waits for explic
   await act(async () => root.unmount())
   sessionStorage.clear()
   await mount()
-  expect(client.init).toHaveBeenCalledOnce()
+  expect(client.init).toHaveBeenCalledTimes(method === 'receiptNetwork' ? 0 : 1)
   expect(client.listIncomingPaymentsPage).not.toHaveBeenCalled()
   expect(client.initializeConnection).not.toHaveBeenCalled()
   await act(async () => {
@@ -495,7 +511,7 @@ it.each(['init', 'getIdentityKey', 'receiptNetwork'] as const)('waits for explic
     connect.click()
   })
   await act(async () => read.resolve([first]))
-  expect(client.init).toHaveBeenCalledTimes(2)
+  expect(client.init).toHaveBeenCalledTimes(method === 'receiptNetwork' ? 1 : 2)
   expect(client.listIncomingPaymentsPage).toHaveBeenCalledOnce()
   expect(client.listenForLivePayments).toHaveBeenCalledOnce()
   expect(rows()).toHaveLength(1)

@@ -8,7 +8,9 @@
 
 [useInbox.ts](../../frontend/src/utils/useInbox.ts) merges unlisted live notices with the latest queue read. Late or timed-out reads cannot replace a newer success. A failed read preserves current rows and offers **Try again**. A failed listener has a separate warning even if listing succeeded. After wallet connection, the app reads on reconnect, return to the foreground and once a minute while visible. If wallet access fails or is interrupted, **Connect wallet** lets the user retry explicitly. With local storage available, reopening the page also waits for this action.
 
-Only an affirmative wallet credit creates a completion marker. A bounded local cache scopes opaque hashes by wallet, relay, sender, output index and transaction bytes. It can suppress a repeated notice across reloads, while a different transaction under the same ID stays visible. Clearing storage, changing devices or denying browser storage limits this protection. It does not coordinate concurrent wallet actions across devices or prove settlement.
+A newer proof for a pending payment can replace its earlier notice. The SDK still checks the reviewed notice against its original authenticated source before crediting it. Only an affirmative wallet credit creates a completion marker. In that browser, subsequent updates to transaction proofs leave the payment closed. A different payment with a reused delivery ID remains available.
+
+New local markers are scoped to the network and receiving identity. They hash the sender and the original transaction ID and output index. Older markers only match an exact envelope on the original relay. The browser retains up to 256 recent markers per scope. Clearing or denying storage, changing devices, or receiving a proof update for an older marker limits this protection. The cache cannot establish settlement or coordinate concurrent actions across devices.
 
 ## Partial failure is normal in a multi-service operation
 

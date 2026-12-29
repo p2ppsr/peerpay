@@ -43,10 +43,12 @@ export function pendingReview(kind: 'send' | 'return') {
 }
 
 export class SendUnavailable extends Error {}
+export class WalletNetworkError extends Error {}
 
 // A generic failure or a message saying "cancelled" cannot establish that
 // no action was signed. Only explicit pre-sign refusals are safe to distinguish.
 export function creationRefusal(error: unknown): string | undefined {
+  if (error instanceof WalletNetworkError) return error.message
   if (error instanceof SendUnavailable) return 'No payment was sent. Check your connection, reload PeerPay and try again.'
   if (!error || typeof error !== 'object') return
   const e = error as Record<string, unknown>

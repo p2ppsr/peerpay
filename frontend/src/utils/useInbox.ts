@@ -3,6 +3,7 @@ import { STANDARD_PAYMENT_MESSAGEBOX, type IncomingPayment } from '@bsv/message-
 import { Hash, Transaction, Utils } from '@bsv/sdk'
 import constants from './constants'
 import { peerPayClient } from './peerPayClient'
+import { WalletNetworkError } from './paymentReview'
 import { playSfx } from './sfx'
 import { reportTelemetryError, reportTelemetryEvent } from './telemetry'
 
@@ -87,6 +88,7 @@ function sameNotice(a: IncomingPayment, b: IncomingPayment) {
 export function useInbox() {
   const [payments, setPayments] = useState<IncomingPayment[]>([])
   const [inboxStatus, setInboxStatus] = useState<'connecting' | 'disconnected' | 'loading' | 'ready' | 'failed'>('connecting')
+  const [connectionHint, setConnectionHint] = useState<string>()
   const [unreadable, setUnreadable] = useState(false)
   const [liveFailed, setLiveFailed] = useState(false)
   const current = useRef(new Map<string, IncomingPayment>())
@@ -175,6 +177,7 @@ export function useInbox() {
         clearTimeout(timeout)
         reading = false
         if (!completed.current) {
+          setConnectionHint(error instanceof WalletNetworkError ? error.message : undefined)
           setInboxStatus('disconnected')
           reportTelemetryEvent('payments.wallet_connection_failed', { surface: 'inbox', severity: 'warn' })
           return
@@ -186,11 +189,12 @@ export function useInbox() {
       try {
         if (!completed.current) {
           pauseConnection(true)
+          // Check before SDK initialization caches the wallet identity.
+          const network = await peerPayClient.receiptNetwork()
+          if (!active || n !== request) return
           await peerPayClient.init()
           if (!active || n !== request) return
           const identity = await peerPayClient.getIdentityKey()
-          if (!active || n !== request) return
-          const network = await peerPayClient.receiptNetwork()
           if (!active || n !== request) return
           completed.current = completedPayments(identity, network)
           pauseConnection(false)
@@ -273,5 +277,5 @@ export function useInbox() {
     }
   }, [])
 
-  return { payments, inboxStatus, liveFailed, unreadable, refresh: () => refresh.current(), finish }
+  return { payments, inboxStatus, liveFailed, unreadable, connectionHint, refresh: () => refresh.current(), finish }
 }

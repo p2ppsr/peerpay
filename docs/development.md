@@ -55,7 +55,7 @@ There is no documented `.env` interface in the current app. Configuration is in 
 
 | Location | Setting |
 | --- | --- |
-| [constants.ts](../frontend/src/utils/constants.ts) | Message Box host; local/staging and production branches currently use the same public URL. |
+| [constants.ts](../frontend/src/utils/constants.ts) | Message Box host and network preset. Production and localhost default to mainnet. Staging hostnames select the Terra test network. |
 | [peerPayClient.ts](../frontend/src/utils/peerPayClient.ts) | Wallet/client composition, logging disabled, wallet-unavailable title. |
 | [telemetry.ts](../frontend/src/utils/telemetry.ts) | Usercom endpoint, source name, queue/sanitization policy. |
 | [vite.config.mjs](../frontend/vite.config.mjs) | Port, dev-server exposure, output directory `build`. |

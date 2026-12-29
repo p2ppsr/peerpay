@@ -44,7 +44,7 @@ npm run dev
 
 Open **http://localhost:5173** in your wallet-compatible browser environment. The dev server uses that exact port and fails if it is occupied. For example, Metanet Desktop/Mobile can host the app with a wallet bridge; a browser without a reachable wallet can render the UI but cannot complete the payment workflow. Follow your wallet's setup and permission prompts.
 
-The frontend needs no `.env` file or private key in source. **Localhost is not a sandbox:** [constants.ts](frontend/src/utils/constants.ts) selects `https://messagebox.babbage.systems` for both local and production use, and the checked-in LARS/CARS configurations use mainnet. Opening the app initializes wallet/inbox activity and telemetry. Use dedicated demo wallets, a small agreed payment amount, and funds for any wallet/service fees. See [demo preparation](docs/demo.md#prepare-the-demo).
+The frontend needs no `.env` file or private key in source. **Localhost is not a sandbox:** [constants.ts](frontend/src/utils/constants.ts) selects `https://messagebox.babbage.systems` for both local and production use, and the checked-in LARS/CARS configurations use mainnet. A hostname beginning with `staging.` or `staging-` selects the [Terra test network and its staging relay](docs/concepts/messaging-and-overlays.md). Opening the app initializes wallet/inbox activity and telemetry. Use dedicated demo wallets, a small agreed payment amount, and funds for any wallet/service fees. See [demo preparation](docs/demo.md#prepare-the-demo).
 
 From `frontend/`, validate your checkout:
 

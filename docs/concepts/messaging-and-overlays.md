@@ -28,7 +28,11 @@ The [Message Box overlay services](https://github.com/bsv-blockchain/messagebox-
 
 ## What PeerPay configures explicitly
 
-[constants.ts](../../frontend/src/utils/constants.ts) selects `https://messagebox.babbage.systems` in both hostname branches. That host is passed to the shared client and explicitly to inbox listing and live listening. The payment form calls `sendLivePayment` without an override, leaving outbound recipient routing to the client.
+[constants.ts](../../frontend/src/utils/constants.ts) selects the Message Box route from the hostname. Localhost, production and ordinary starter domains use `https://messagebox.babbage.systems` with the mainnet preset. On these hosts the client resolves the recipient’s advertised route for payments and returns.
+
+A hostname starting with `staging.` or `staging-` selects the Terra test network. On this route the client uses the `teratestnet` preset and pins inbox reads, live delivery, sends and returns to `https://staging-messagebox.babbage.systems`. Use two Terra test wallets with the same relay. A URL query or path cannot switch modes. This setting covers payment messaging. Contacts, identity and telemetry have their own service configuration.
+
+[The app](../../frontend/src/utils/peerPayClient.ts) checks the wallet network before connecting and again before a payment, return or credit. Since both test chains report `testnet`, staging checks the wallet’s header at Terra block 44,000 against a known hash. Switch wallets if the network differs. If the header is unavailable, reconnect after the wallet can provide it. No payment is attempted when this check fails.
 
 At startup [useInbox.ts](../../frontend/src/utils/useInbox.ts) obtains the wallet identity, then starts the live connection and inbox read independently. It leaves host advertisement to the wallet or service operator. It does not call `anointHost`.
 

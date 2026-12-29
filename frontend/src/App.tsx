@@ -7,6 +7,7 @@ import RecentlySentList from './components/RecentlySentList'
 import './App.scss'
 import { toast } from 'react-toastify'
 
+import constants from './utils/constants'
 import { pendingReview } from './utils/paymentReview'
 import { useInbox } from './utils/useInbox'
 import SatoshiAmount from './components/SatoshiAmount'
@@ -24,7 +25,7 @@ export interface SentPayment {
 const pendingReturn = pendingReview('return')
 
 const App: React.FC = () => {
-  const { payments, inboxStatus, liveFailed, unreadable, refresh, finish } = useInbox()
+  const { payments, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
   const walletReady = inboxStatus !== 'connecting' && inboxStatus !== 'disconnected'
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
@@ -83,7 +84,9 @@ const App: React.FC = () => {
       <Box className='peerpay-shell'>
         <Box className='peerpay-hero'>
           <Typography variant='inherit' component='h1'><img className='peerpay-logo' src='/PeerPay.png' alt='PeerPay' /></Typography>
-          <Typography className='peerpay-subtitle'>Simple Peer-to-peer Payments</Typography>
+          <Typography className='peerpay-subtitle'>
+            {constants.networkPreset === 'teratestnet' ? 'Terra test network · Test payments only' : 'Simple Peer-to-peer Payments'}
+          </Typography>
         </Box>
 
         <Paper className='peerpay-panel' sx={{ p: { xs: 2, sm: 2.5 } }}>
@@ -93,7 +96,7 @@ const App: React.FC = () => {
             <Box sx={{ display: 'grid', gap: 1.5 }}>
               <Typography component='h2' variant='h6'>Connect your wallet</Typography>
               <Typography role='status' color='text.secondary'>
-                Open and unlock your wallet, then connect to send and see incoming payments.
+                {connectionHint ?? 'Open and unlock your wallet, then connect to send and see incoming payments.'}
               </Typography>
               <Button variant='contained' sx={{ minHeight: 48 }} onClick={refresh}>Connect wallet</Button>
             </Box>

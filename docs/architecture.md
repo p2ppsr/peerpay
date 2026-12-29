@@ -77,7 +77,7 @@ Contacts and identity components use their default wallet integration. The [Go w
 | Encrypted contacts | Wallet-managed contact outputs, plus SDK in-memory caches. |
 | Pending payment envelopes | Message Box queue until acknowledgement, plus the current React inbox. |
 | Selected recipient, form, processing indicators | Component state. Unresolved sends and returns each leave an opaque attempt marker in localStorage. A separate flag pauses wallet prompts after an interrupted connection. |
-| Recently accepted notices | Up to 256 hashed completion markers per wallet and relay in localStorage. No wallet receipts or amounts. |
+| Recently accepted notices | Up to 256 hashed completion markers per wallet identity and network in localStorage. Each marker represents a sender and transaction output. No raw receipts or amounts. |
 | Last five sends | `App` state only; reset on page reload. |
 | Telemetry ID and pending events | This origin's localStorage when available, then the telemetry service. |
 

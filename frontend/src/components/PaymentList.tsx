@@ -10,7 +10,7 @@ import { playSfx } from '../utils/sfx'
 import SatoshiAmount, { formatSatoshis } from './SatoshiAmount'
 import { acceptIncomingPayment, rejectIncomingPayment } from '../utils/paymentCompatibility'
 import { canReturn, returnDeduction } from '../utils/paymentCosts'
-import { pendingReview, creationRefusal } from '../utils/paymentReview'
+import { pendingReview, creationRefusal, WalletNetworkError } from '../utils/paymentReview'
 import { amountBand, reportTelemetryError, reportTelemetryEvent } from '../utils/telemetry'
 
 interface PaymentListProps {
@@ -75,7 +75,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
         }
       } else {
         if (attempt?.marker) pendingReturn.clear(attempt.marker)
-        toast.error('Wallet credit unconfirmed. Check wallet history before trying again.')
+        toast.error(error instanceof WalletNetworkError ? error.message : 'Wallet credit unconfirmed. Check wallet history before trying again.')
       }
       reportTelemetryError(`payment.${action}_failed`, error, {
         surface: 'inbox', context: { amountBand: amountBand(payment.token.amount) }
