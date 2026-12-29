@@ -93,6 +93,7 @@ it.each([
   await mount()
   expect(document.querySelector('[role=alert]')?.textContent).toMatch(/wallet history/i)
   expect(button('Send Payment')).toBeUndefined()
+  expect(button('I checked wallet history')?.getAttribute('aria-label')).toBe('I checked wallet history for this payment')
   await act(async () => button('I checked wallet history')!.click())
   expect(button('Choose')).toBeDefined()
   expect(document.querySelector('input')!.value).toBe('')

@@ -41,7 +41,9 @@ export function normalizePaymentTransaction(value: unknown): {
     if (graph.atomicTxid == null && !graph.isAtomic(subject)) {
       throw new InvalidPaymentTransactionError()
     }
-    const atomic = graph.findAtomicTransaction(subject)?.toAtomicBEEF()
+    // Conversion must not turn a missing parent into a usable payment.
+    // The SDK permits partial ancestry unless explicitly disabled.
+    const atomic = graph.findAtomicTransaction(subject)?.toAtomicBEEF(false)
     if (!atomic || Transaction.fromAtomicBEEF(atomic).id('hex') !== subject) {
       throw new InvalidPaymentTransactionError()
     }

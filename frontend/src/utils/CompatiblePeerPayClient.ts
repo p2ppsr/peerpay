@@ -21,6 +21,21 @@ function normalizeLegacyNotice(message: PeerMessage) {
 }
 
 export class CompatiblePeerPayClient extends PeerPayClient {
+  // Scope local display receipts to this wallet. BRC-100 exposes both test
+  // chains as testnet. Use the same explicit chain reader as the SDK if set.
+  readonly receiptNetwork: () => Promise<string>
+
+  constructor(options: ConstructorParameters<typeof PeerPayClient>[0]) {
+    super(options)
+    this.receiptNetwork = async () => {
+      const { network } = await options.walletClient.getNetwork({}, options.originator)
+      const chain = await options.currentNetwork?.()
+      if (network === 'mainnet' && (chain === undefined || chain === 'main')) return 'main'
+      if (network === 'testnet' && (chain === undefined || chain === 'test' || chain === 'ttn')) return chain ?? 'testnet'
+      throw new Error('Wallet network unavailable or inconsistent.')
+    }
+  }
+
   protected override async readInboxPage(box: string, args: IncomingPaymentPageOptions) {
     const page = await super.readInboxPage(box, args)
     if (box === STANDARD_PAYMENT_MESSAGEBOX) {

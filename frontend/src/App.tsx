@@ -152,6 +152,7 @@ const App: React.FC = () => {
             <Alert severity='warning' sx={{ mb: 2, overflowWrap: 'anywhere' }}>
               The return is unconfirmed. Check wallet history and ask the sender before paying again.
               <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
+                aria-label='I checked wallet history for this return'
                 onClick={() => setReturnUnconfirmed(pendingReturn.clear(returnUnconfirmed))}>
                 I checked wallet history
               </Button>

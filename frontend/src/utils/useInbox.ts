@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { STANDARD_PAYMENT_MESSAGEBOX, type IncomingPayment } from '@bsv/message-box-client'
-import { Hash, Utils } from '@bsv/sdk'
+import { Hash, Transaction, Utils } from '@bsv/sdk'
 import constants from './constants'
 import { peerPayClient } from './peerPayClient'
 import { playSfx } from './sfx'
@@ -23,34 +23,51 @@ const digest = (parts: unknown[]) => Utils.toHex(Hash.sha256(JSON.stringify(part
 
 // Only opaque receipt fingerprints survive reload. This is a display guard, never
 // authorization to accept, acknowledge or send on the user's behalf.
-function completedPayments(identity: string) {
-  const key = 'peerpay:completed:v1:' + digest([relay, identity])
-  // A relay can reuse an ID for another payment or redeliver the same
-  // transaction under a new ID. Tie suppression to the actual payment bytes.
+function completedPayments(identity: string, network: string) {
+  const key = 'peerpay:completed:v2:' + digest([network, identity])
+  const legacyKey = 'peerpay:completed:v1:' + digest([relay, identity])
   const ids = new WeakMap<IncomingPayment, string>()
+  const envelope = (p: IncomingPayment) =>
+    digest([p.sender, p.token.outputIndex ?? 0, Utils.toHex(Hash.sha256(p.token.transaction))])
   const id = (p: IncomingPayment) => {
     const known = ids.get(p)
     if (known) return known
-    const fingerprint = digest([p.sender, p.token.outputIndex ?? 0, Utils.toHex(Hash.sha256(p.token.transaction))])
+    // Proofs, ancestry and relay IDs may change without creating a new output.
+    // Use the decoded subject, never an unverified ID from notice metadata.
+    let fingerprint: string
+    try {
+      const tx = Transaction.fromAtomicBEEF(p.token.transaction)
+      fingerprint = digest([p.sender, tx.id('hex'), p.token.outputIndex ?? 0])
+    } catch {
+      // Leave unreadable notices for normal validation. One such notice
+      // must not hide or block the rest of the inbox.
+      fingerprint = digest(['invalid', envelope(p)])
+    }
     ids.set(p, fingerprint)
     return fingerprint
   }
   const recent = new Set<string>()
-  function load() {
+  const legacy = new Set<string>()
+  function restore(storageKey: string, target: Set<string>) {
     try {
-      const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+      const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
       if (Array.isArray(saved)) {
         for (const value of saved.slice(-256)) {
-          if (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) recent.add(value)
+          if (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) target.add(value)
         }
       }
     } catch { /* A private browser can deny storage. Keep this session usable. */ }
+  }
+  function load() {
+    restore(key, recent)
+    // Older hashes can match only an exact envelope, never a changed proof.
+    restore(legacyKey, legacy)
   }
   load()
   return {
     id,
     has(p: IncomingPayment) {
-      return recent.size > 0 && recent.has(id(p))
+      return recent.has(id(p)) || (legacy.size > 0 && legacy.has(envelope(p)))
     },
     load,
     add(p: IncomingPayment) {
@@ -59,6 +76,12 @@ function completedPayments(identity: string) {
       try { localStorage.setItem(key, JSON.stringify([...recent].slice(-256))) } catch { /* memory only */ }
     }
   }
+}
+
+function sameNotice(a: IncomingPayment, b: IncomingPayment) {
+  return a.messageId === b.messageId &&
+    a.token.transaction.length === b.token.transaction.length &&
+    a.token.transaction.every((byte, i) => byte === b.token.transaction[i])
 }
 
 export function useInbox() {
@@ -94,13 +117,17 @@ export function useInbox() {
 
     // Retain the exact SDK objects, including the client's relay binding.
     function live(payment: IncomingPayment) {
-      if (!active || completed.current?.has(payment)) return
-      if (current.current.has(payment.messageId)) return
       const markers = completed.current
-      if (markers && [...current.current.values()].some(p => markers.id(p) === markers.id(payment))) return
-      unlisted.current.set(payment.messageId, payment)
-      current.current.set(payment.messageId, payment)
+      if (!active || !markers || markers.has(payment)) return
+      const key = markers.id(payment)
+      // A new proof can make an uncredited output usable. Keep the newest
+      // authenticated object, including its binding for the SDK's fresh read.
+      const update = current.current.get(key)
+      if (update && sameNotice(update, payment)) return
+      unlisted.current.set(key, payment)
+      current.current.set(key, payment)
       setPayments([...current.current.values()])
+      if (update) return
       void playSfx('live')
       reportTelemetryEvent('payment.live_received', { surface: 'inbox' })
     }
@@ -163,7 +190,9 @@ export function useInbox() {
           if (!active || n !== request) return
           const identity = await peerPayClient.getIdentityKey()
           if (!active || n !== request) return
-          completed.current = completedPayments(identity)
+          const network = await peerPayClient.receiptNetwork()
+          if (!active || n !== request) return
+          completed.current = completedPayments(identity, network)
           pauseConnection(false)
           setInboxStatus('loading')
         }
@@ -181,15 +210,16 @@ export function useInbox() {
         }
         completed.current.load()
         const next = new Map<string, IncomingPayment>()
-        // A live push may precede the HTTP view, even across a failed read.
-        // Once it has appeared in a list, a later removal is authoritative.
-        for (const payment of list) unlisted.current.delete(payment.messageId)
-        const seen = new Set<string>()
-        for (const payment of [...list, ...unlisted.current.values()]) {
+        // The relay lists oldest first. Keep one row per output with the
+        // latest proof. A late read must not displace a newer live notice.
+        for (const payment of list) {
           const key = completed.current.id(payment)
-          if (completed.current.has(payment) || seen.has(key)) continue
-          next.set(payment.messageId, payment)
-          seen.add(key)
+          const pending = unlisted.current.get(key)
+          if (pending && sameNotice(pending, payment)) unlisted.current.delete(key)
+          if (!completed.current.has(payment)) next.set(key, payment)
+        }
+        for (const [key, payment] of unlisted.current) {
+          if (!completed.current.has(payment)) next.set(key, payment)
         }
         clearTimeout(timeout)
         reading = false

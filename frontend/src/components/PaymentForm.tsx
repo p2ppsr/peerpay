@@ -152,6 +152,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
         </Alert>
         <Button
           variant='outlined' sx={{ minHeight: 44 }}
+          aria-label='I checked wallet history for this payment'
           onClick={() => {
             clearForm()
             setReview(pending.clear(review))

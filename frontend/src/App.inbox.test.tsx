@@ -2,12 +2,12 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { LockingScript, Transaction } from '@bsv/sdk'
+import { Hash, LockingScript, MerklePath, Transaction, Utils } from '@bsv/sdk'
 import type { IncomingPayment } from '@bsv/message-box-client'
 import App from './App'
 
 const client = vi.hoisted(() => ({
-  listIncomingPaymentsPage: vi.fn(), init: vi.fn(), getIdentityKey: vi.fn(),
+  listIncomingPaymentsPage: vi.fn(), init: vi.fn(), getIdentityKey: vi.fn(), receiptNetwork: vi.fn(),
   listenForLivePayments: vi.fn(), initializeConnection: vi.fn(), disconnectWebSocket: vi.fn(),
   acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn(), onLiveStatus: vi.fn(), joinRoom: vi.fn()
 }))
@@ -53,6 +53,7 @@ beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   client.getIdentityKey.mockResolvedValue('fixture-wallet')
+  client.receiptNetwork.mockResolvedValue('main')
   client.disconnectWebSocket.mockResolvedValue(undefined)
   client.onLiveStatus.mockImplementation(fn => { status = fn; return () => {} })
   client.listenForLivePayments.mockImplementation(({ onPayment }) => { live = onPayment })
@@ -284,6 +285,7 @@ it('explains a return, allows cancellation and never repeats an uncertain return
   expect(document.querySelector('[role=alert]')?.textContent).toMatch(/wallet history/i)
   expect(rows()).toHaveLength(0)
   expect(client.sendPayment).toHaveBeenCalledTimes(1)
+  expect(button('I checked wallet history').getAttribute('aria-label')).toBe('I checked wallet history for this return')
   await click('I checked wallet history')
   expect(document.querySelector('[role=alert]')).toBeNull()
   expect(client.sendPayment).toHaveBeenCalledTimes(1)
@@ -358,6 +360,98 @@ it('keeps earlier rows if a later page fails, and recovers from the beginning on
   expect(rows()).toHaveLength(2)
 })
 
+function refreshed(payment: IncomingPayment, messageId = 'proof-update'): IncomingPayment {
+  const tx = Transaction.fromAtomicBEEF(payment.token.transaction)
+  tx.merklePath = MerklePath.fromCoinbaseTxidAndHeight(tx.id('hex'), 42001)
+  const transaction = tx.toAtomicBEEF()
+  expect(transaction).not.toEqual(payment.token.transaction)
+  expect(Transaction.fromAtomicBEEF(transaction).id('hex')).toBe(tx.id('hex'))
+  return { ...payment, messageId, token: { ...payment.token, transaction } }
+}
+
+it('keeps a confirmed output closed through proof refresh, reload and a different delivery ID', async () => {
+  const proof = refreshed(first)
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => live(proof))
+  expect(rows()).toHaveLength(0)
+  await act(async () => root.unmount())
+  await mount()
+  await act(async () => read.resolve([proof]))
+  expect(rows()).toHaveLength(0)
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.sendPayment).not.toHaveBeenCalled()
+  expect(JSON.stringify(localStorage)).not.toContain(Transaction.fromAtomicBEEF(first.token.transaction).id('hex'))
+})
+
+it.each(['listing', 'live', 'same ID'])('uses one fresh SDK object for an uncredited output after a %s update', async route => {
+  const proof = refreshed(first, route === 'same ID' ? first.messageId : undefined)
+  await mount()
+  if (route === 'listing') {
+    await act(async () => read.resolve([first, proof]))
+  } else {
+    await act(async () => { live(first); live(proof) })
+    await act(async () => read.resolve([first]))
+  }
+  expect(rows()).toHaveLength(1)
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+  await click('Accept')
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.acceptPayment.mock.calls[0][0]).toBe(proof)
+  expect(rows()).toHaveLength(0)
+})
+
+it.each([true, false])('updates the row while credit is pending, then respects confirmation = %s', async confirmed => {
+  const proof = refreshed(first)
+  const pending = Promise.withResolvers<unknown>()
+  client.acceptPayment.mockReturnValueOnce(pending.promise)
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => live(proof))
+  await act(async () => confirmed ? pending.resolve(accepted) : pending.reject(failure))
+  expect(rows()).toHaveLength(confirmed ? 0 : 1)
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  if (!confirmed) {
+    await click('Accept')
+    expect(client.acceptPayment.mock.calls[1][0]).toBe(proof)
+  }
+  expect(rows()).toHaveLength(0)
+  expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+it('isolates the same transaction by network, authenticated sender and output index', async () => {
+  const tx = Transaction.fromAtomicBEEF(first.token.transaction)
+  tx.addOutput({ satoshis: 100, lockingScript: LockingScript.fromHex('51') })
+  const token = { ...first.token, transaction: tx.toAtomicBEEF() }
+  const payment = { ...first, token }
+  await mount()
+  await act(async () => read.resolve([payment]))
+  await click('Accept')
+  await act(async () => live({ ...payment, messageId: 'different-output', token: { ...token, outputIndex: 1 } }))
+  await act(async () => live({ ...payment, messageId: 'different-sender', sender: '03' + '22'.repeat(32) }))
+  expect(rows()).toHaveLength(2)
+  await act(async () => root.unmount())
+  client.receiptNetwork.mockResolvedValue('ttn')
+  await mount()
+  await act(async () => read.resolve([payment]))
+  expect(rows()).toHaveLength(1)
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+})
+
+it('honors exact older receipts without suppressing a different output', async () => {
+  const hash = (parts: unknown[]) => Utils.toHex(Hash.sha256(JSON.stringify(parts)))
+  const key = 'peerpay:completed:v1:' + hash(['https://relay.invalid', 'fixture-wallet'])
+  const receipt = hash([first.sender, 0, Utils.toHex(Hash.sha256(first.token.transaction))])
+  localStorage.setItem(key, JSON.stringify([receipt]))
+  await mount()
+  await act(async () => read.resolve([first, second]))
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].textContent).toContain('200 sats')
+  expect(localStorage.getItem(key)).toBe(JSON.stringify([receipt]))
+})
+
 it('suppresses another delivery ID for the same completed transaction and output', async () => {
   await mount()
   await act(async () => read.resolve([first]))
@@ -377,7 +471,7 @@ it('offers one acceptance for simultaneous duplicate deliveries of a single outp
   expect(rows()).toHaveLength(0)
 })
 
-it.each(['init', 'getIdentityKey'] as const)('waits for explicit reconnect after a wallet %s failure', async method => {
+it.each(['init', 'getIdentityKey', 'receiptNetwork'] as const)('waits for explicit reconnect after a wallet %s failure', async method => {
   vi.useFakeTimers()
   client[method].mockRejectedValueOnce(new Error('private wallet detail'))
   await mount()
