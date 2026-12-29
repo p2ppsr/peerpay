@@ -40,7 +40,7 @@ Static hosting delivers HTML, CSS, and JavaScript. It does not keep PeerPay acco
 | [App.tsx](../frontend/src/App.tsx), [useInbox.ts](../frontend/src/utils/useInbox.ts) | Inbox, live subscription, retries, duplicate suppression, recent sends and sequential Accept All. |
 | [peerPayClient.ts](../frontend/src/utils/peerPayClient.ts), [CompatiblePeerPayClient.ts](../frontend/src/utils/CompatiblePeerPayClient.ts) | Wallet and client composition, read-only inbox and legacy message conversion. |
 | [constants.ts](../frontend/src/utils/constants.ts) | Message Box host selection. |
-| [PaymentForm.tsx](../frontend/src/components/PaymentForm.tsx) | Recipient selection, integer amount validation, total before wallet fees and send confirmation. |
+| [PaymentForm.tsx](../frontend/src/components/PaymentForm.tsx) | Recipient selection, integer amount validation, total before wallet fees and payment submission. |
 | [PaymentList.tsx](../frontend/src/components/PaymentList.tsx) | Row controls, shared busy state and return confirmation. |
 | [paymentCosts.ts](../frontend/src/utils/paymentCosts.ts), [paymentReview.ts](../frontend/src/utils/paymentReview.ts) | Amount disclosure, pre-sign refusal handling and interrupted payment reminders. |
 | [paymentCompatibility.ts](../frontend/src/utils/paymentCompatibility.ts) | Prepare/accept/reject boundary and acceptance-result check. |
@@ -76,7 +76,7 @@ Contacts and identity components use their default wallet integration. The [Go w
 | Keys, spendable outputs, transaction history | The wallet and its configured storage/services. |
 | Encrypted contacts | Wallet-managed contact outputs, plus SDK in-memory caches. |
 | Pending payment envelopes | Message Box queue until acknowledgement, plus the current React inbox. |
-| Selected recipient, form, processing indicators | Component state. Unresolved sends and returns each leave only a flag in sessionStorage for this tab. |
+| Selected recipient, form, processing indicators | Component state. Unresolved sends and returns each leave an opaque attempt marker in localStorage. A separate flag pauses wallet prompts after an interrupted connection. |
 | Recently accepted notices | Up to 256 hashed completion markers per wallet and relay in localStorage. No wallet receipts or amounts. |
 | Last five sends | `App` state only; reset on page reload. |
 | Telemetry ID and pending events | This origin's localStorage when available, then the telemetry service. |

@@ -1,16 +1,43 @@
-// Store only whether a wallet check is needed, never payment data. A tab
-// reload can interrupt a wallet call before the UI receives its outcome.
+// Leave only an opaque attempt marker, never a key, amount or transaction.
+// A late result from an old tab must not clear a newer attempt.
 export function pendingReview(kind: 'send' | 'return') {
   const key = `peerpay:${kind}-unconfirmed:v1`
+  function read(): string | null {
+    try {
+      const marker = localStorage.getItem(key)
+      if (marker) return marker
+    } catch { /* begin() checks availability before any new send. */ }
+    // Carry forward the previous version's tab-only flag.
+    try {
+      if (sessionStorage.getItem(key) === '1') {
+        try {
+          localStorage.setItem(key, '1')
+          sessionStorage.removeItem(key)
+        } catch { /* Leave the tab marker in place. */ }
+        return '1'
+      }
+    } catch { /* Storage can be unavailable in private browser contexts. */ }
+    return null
+  }
   return {
-    read() {
-      try { return sessionStorage.getItem(key) === '1' } catch { return false }
-    },
-    set(pending: boolean) {
+    read,
+    begin() {
+      const existing = read()
+      if (existing) return { pending: existing }
       try {
-        if (pending) sessionStorage.setItem(key, '1')
-        else sessionStorage.removeItem(key)
-      } catch { /* Continue with the visible in-memory guard. */ }
+        const marker = crypto.getRandomValues(new Uint32Array(4)).join('-')
+        localStorage.setItem(key, marker)
+        const saved = localStorage.getItem(key)
+        if (saved === marker) return { marker }
+        return { pending: saved }
+      } catch { return { pending: null } }
+    },
+    clear(marker: string) {
+      try {
+        if (localStorage.getItem(key) === marker) localStorage.removeItem(key)
+        if (marker === '1') sessionStorage.removeItem(key)
+      } catch { /* Leave the review visible on the next visit. */ }
+      return read()
     }
   }
 }

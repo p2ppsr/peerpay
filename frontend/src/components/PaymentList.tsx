@@ -17,7 +17,7 @@ interface PaymentListProps {
   payments: IncomingPayment[]
   onUpdatePayments: (payment: IncomingPayment) => void
   onBusy: (busy: boolean) => void
-  onReturnUnconfirmed: () => void
+  onReturnUnconfirmed: (marker: string) => void
   returningDisabled: boolean
   isBulkAccepting: boolean
 }
@@ -34,12 +34,17 @@ const PaymentList: React.FC<PaymentListProps> = ({
   const processPayment = async (payment: IncomingPayment, action: 'accept' | 'reject') => {
     if (busy) return
     setReview(null)
+    const attempt = action === 'reject' ? pendingReturn.begin() : undefined
+    if (attempt && !attempt.marker) {
+      if (attempt.pending) onReturnUnconfirmed(attempt.pending)
+      else toast.error('Nothing returned. Allow site storage so PeerPay can flag an interrupted return.')
+      return
+    }
     onBusy(true)
     setProcessing({ id: payment.messageId, action })
     let credited = false
     const finish = () => {
       credited = true
-      if (action === 'reject') pendingReturn.set(true)
       onUpdatePayments(payment)
     }
     try {
@@ -50,9 +55,9 @@ const PaymentList: React.FC<PaymentListProps> = ({
         finish()
         toast.success('Payment accepted.')
         void playSfx('receive')
-      } else {
-        pendingReturn.set(false)
-        toast.info('Payment accepted and return sent.')
+      } else if (attempt?.marker) {
+        pendingReturn.clear(attempt.marker)
+        toast.info('Payment accepted. Return submitted. Ask the sender to confirm receipt.')
         void playSfx('reject')
       }
       reportTelemetryEvent(`payment.${action}_succeeded`, {
@@ -60,15 +65,16 @@ const PaymentList: React.FC<PaymentListProps> = ({
         context: { amountBand: amountBand(payment.token.amount) }
       })
     } catch (error) {
-      if (credited && action === 'reject') {
+      if (credited && attempt?.marker) {
         const refusal = creationRefusal(error)
         if (refusal) {
-          pendingReturn.set(false)
+          pendingReturn.clear(attempt.marker)
           toast.error(`Payment accepted. Return not sent. ${refusal}`, { autoClose: false })
         } else {
-          onReturnUnconfirmed()
+          onReturnUnconfirmed(attempt.marker)
         }
       } else {
+        if (attempt?.marker) pendingReturn.clear(attempt.marker)
         toast.error('Wallet credit unconfirmed. Check wallet history before trying again.')
       }
       reportTelemetryError(`payment.${action}_failed`, error, {

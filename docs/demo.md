@@ -34,11 +34,11 @@ If public discovery is unavailable, record that step as unavailable and continue
 | Step | Alice | Bob | Evidence |
 | --- | --- | --- | --- |
 | Select | Select Bob and compare the full key. | Confirm the intended receiving identity. | Both sides agree on the recipient identity. |
-| Send | Enter the agreed whole-satoshi amount; choose **Send Payment**; approve the wallet action. | Keep PeerPay open. | Alice sees send completion and a Recently Sent row. |
+| Send | Enter the agreed whole-satoshi amount; choose **Send Payment**; approve the wallet action. | Keep PeerPay open. | Alice sees **Payment submitted** and a **Submitted this session** row. Both match the reviewed total before wallet fees. Only Bob can verify receipt. |
 | Receive | Wait rather than sending again. | Observe the Incoming Payments row. | Delivery is visible; acceptance has not yet occurred. |
 | Accept | Observe only. | Choose **Accept** and approve if prompted. | Bob sees acceptance completion; row is removed. |
 | Reconcile | Inspect the send in the wallet's own history. | Inspect the received output/payment in the wallet. | Wallet state corroborates the app; account for fees rather than comparing only gross balances. |
-| Reload | Reload PeerPay. | Reload PeerPay. | Alice's Recently Sent display resets. Bob's acknowledged payment should no longer be pending. Wallet records persist. |
+| Reload | Reload PeerPay. | Reload PeerPay. | Alice’s session history resets. Bob's acknowledged payment should no longer be pending. Wallet records persist. |
 
 Explain the three distinct milestones: **delivery**, **wallet acceptance**, and **block confirmation**. PeerPay does not provide a block-confirmation tracker. Inspect that state in the wallet/service if it matters to the demonstration.
 

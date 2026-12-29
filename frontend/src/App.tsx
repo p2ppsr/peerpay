@@ -25,6 +25,7 @@ const pendingReturn = pendingReview('return')
 
 const App: React.FC = () => {
   const { payments, inboxStatus, liveFailed, unreadable, refresh, finish } = useInbox()
+  const walletReady = inboxStatus !== 'connecting' && inboxStatus !== 'disconnected'
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
   const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
@@ -78,27 +79,37 @@ const App: React.FC = () => {
   }
 
   return (
-    <Container maxWidth='sm' className='peerpay-app'>
+    <Container component='main' maxWidth='sm' className='peerpay-app'>
       <Box className='peerpay-shell'>
         <Box className='peerpay-hero'>
-          <img className='peerpay-logo' src='/PeerPay.png' alt='PeerPay' />
+          <Typography variant='inherit' component='h1'><img className='peerpay-logo' src='/PeerPay.png' alt='PeerPay' /></Typography>
           <Typography className='peerpay-subtitle'>Simple Peer-to-peer Payments</Typography>
         </Box>
 
         <Paper className='peerpay-panel' sx={{ p: { xs: 2, sm: 2.5 } }}>
-          <PaymentForm onSend={handlePaymentSent} />
+          <PaymentForm onSend={handlePaymentSent} walletReady={walletReady} />
+          {inboxStatus === 'connecting' && <Typography role='status'>Connecting to your wallet…</Typography>}
+          {inboxStatus === 'disconnected' && (
+            <Box sx={{ display: 'grid', gap: 1.5 }}>
+              <Typography component='h2' variant='h6'>Connect your wallet</Typography>
+              <Typography role='status' color='text.secondary'>
+                Open and unlock your wallet, then connect to send and see incoming payments.
+              </Typography>
+              <Button variant='contained' sx={{ minHeight: 48 }} onClick={refresh}>Connect wallet</Button>
+            </Box>
+          )}
         </Paper>
 
         {recentlySent.length > 0 && (
           <Paper className='peerpay-panel peerpay-section'>
             <Typography variant='h6' component='h2' className='peerpay-section-title'>
-              Recently Sent
+              Submitted this session
             </Typography>
             <RecentlySentList payments={recentlySent} />
           </Paper>
         )}
 
-        <Paper className='peerpay-panel peerpay-section'>
+        <Paper hidden={!walletReady && !returnUnconfirmed} className='peerpay-panel peerpay-section'>
           <Typography variant='h6' component='h2' className='peerpay-section-title'>
             Incoming Payments
           </Typography>
@@ -138,11 +149,12 @@ const App: React.FC = () => {
             </Box>
           )}
           {returnUnconfirmed && (
-            <Alert severity='warning' sx={{ mb: 2 }} onClose={() => {
-              pendingReturn.set(false)
-              setReturnUnconfirmed(false)
-            }}>
-              Payment accepted. The return is unconfirmed. Check wallet history before sending again.
+            <Alert severity='warning' sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+              The return is unconfirmed. Check wallet history and ask the sender before paying again.
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
+                onClick={() => setReturnUnconfirmed(pendingReturn.clear(returnUnconfirmed))}>
+                I checked wallet history
+              </Button>
             </Alert>
           )}
           {inboxStatus === 'loading' && (
@@ -165,8 +177,8 @@ const App: React.FC = () => {
               payments={payments}
               onUpdatePayments={finish}
               onBusy={setRowBusy}
-              onReturnUnconfirmed={() => setReturnUnconfirmed(true)}
-              returningDisabled={returnUnconfirmed}
+              onReturnUnconfirmed={setReturnUnconfirmed}
+              returningDisabled={!!returnUnconfirmed}
               isBulkAccepting={bulkAccepting || rowBusy}
             />
           )}

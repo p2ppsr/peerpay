@@ -42,7 +42,7 @@ body {
   position: absolute;
   left: 50%;
   top: 84px;
-  width: 420px;
+  width: min(420px, 100%);
   height: 420px;
   transform: translateX(-50%);
   border-radius: 50%;
@@ -235,13 +235,9 @@ body {
   color: #7ff0d6;
 }
 
-.amount-inline-negative .MuiTypography-root {
-  color: rgba(228, 237, 248, 0.94);
-}
-
-.amount-inline-sent .MuiTypography-root {
-  font-size: 2.05rem;
-  font-weight: 700;
+.peerpay-app :is(button, summary):focus-visible {
+  outline: 3px solid var(--peerpay-accent);
+  outline-offset: 3px;
 }
 
 .Toastify__toast-container {
@@ -336,6 +332,12 @@ body {
   overflow-wrap: anywhere;
 
   .MuiTypography-body2 { min-width: 0; }
+
+  .MuiIconButton-root {
+    min-width: 44px;
+    min-height: 44px;
+    margin-inline-end: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

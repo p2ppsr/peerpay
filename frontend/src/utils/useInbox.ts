@@ -6,6 +6,18 @@ import { peerPayClient } from './peerPayClient'
 import { playSfx } from './sfx'
 import { reportTelemetryError, reportTelemetryEvent } from './telemetry'
 
+// A denied or interrupted wallet prompt must not reopen on navigation.
+const pausedKey = 'peerpay:connect-manually:v1'
+function needsConnection() {
+  try { return localStorage.getItem(pausedKey) === '1' } catch { return false }
+}
+function pauseConnection(paused: boolean) {
+  try {
+    if (paused) localStorage.setItem(pausedKey, '1')
+    else localStorage.removeItem(pausedKey)
+  } catch { /* Automatic resume still requires an authenticated wallet. */ }
+}
+
 const relay = constants.messageboxURL
 const digest = (parts: unknown[]) => Utils.toHex(Hash.sha256(JSON.stringify(parts)))
 
@@ -51,7 +63,7 @@ function completedPayments(identity: string) {
 
 export function useInbox() {
   const [payments, setPayments] = useState<IncomingPayment[]>([])
-  const [inboxStatus, setInboxStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [inboxStatus, setInboxStatus] = useState<'connecting' | 'disconnected' | 'loading' | 'ready' | 'failed'>('connecting')
   const [unreadable, setUnreadable] = useState(false)
   const [liveFailed, setLiveFailed] = useState(false)
   const current = useRef(new Map<string, IncomingPayment>())
@@ -127,7 +139,7 @@ export function useInbox() {
       controller = new AbortController()
       const { signal } = controller
       reading = true
-      if (!background) setInboxStatus('loading')
+      if (!background) setInboxStatus(completed.current ? 'loading' : 'connecting')
       clearTimeout(timeout)
       function fail(error: unknown) {
         if (!active || n !== request) return
@@ -135,17 +147,25 @@ export function useInbox() {
         controller?.abort()
         clearTimeout(timeout)
         reading = false
+        if (!completed.current) {
+          setInboxStatus('disconnected')
+          reportTelemetryEvent('payments.wallet_connection_failed', { surface: 'inbox', severity: 'warn' })
+          return
+        }
         setInboxStatus('failed')
         reportTelemetryError('payments.inbox_load_failed', error, { surface: 'inbox' })
       }
       timeout = setTimeout(() => fail(new Error('Inbox request timed out')), 20_000)
       try {
         if (!completed.current) {
+          pauseConnection(true)
           await peerPayClient.init()
           if (!active || n !== request) return
           const identity = await peerPayClient.getIdentityKey()
           if (!active || n !== request) return
           completed.current = completedPayments(identity)
+          pauseConnection(false)
+          setInboxStatus('loading')
         }
         void listen()
         const list: IncomingPayment[] = []
@@ -196,10 +216,10 @@ export function useInbox() {
         if (!connecting) void read()
       }
     })
-    const resume = () => { void read() }
+    const resume = () => { if (completed.current) void read() }
     const visible = () => { if (!document.hidden) resume() }
     const restore = (event: PageTransitionEvent) => { if (event.persisted) resume() }
-    refresh.current = resume
+    refresh.current = () => { if (!reading || completed.current) void read() }
     window.addEventListener('online', resume)
     window.addEventListener('pageshow', restore)
     document.addEventListener('visibilitychange', visible)
@@ -207,7 +227,8 @@ export function useInbox() {
     const poll = setInterval(() => {
       if (!reading && !document.hidden && completed.current) void read(true)
     }, 60_000)
-    resume()
+    if (needsConnection()) setInboxStatus('disconnected')
+    else void read()
     return () => {
       active = false
       controller?.abort()

@@ -29,7 +29,7 @@ This repository contains an application, not a published React component package
 - **Wallet-backed application data:** save encrypted contacts using wallet outputs and baskets instead of a PeerPay user database.
 - **Resilient UI:** preserve failed inbox rows, process bulk acceptance sequentially, use integer satoshis, and report bounded operational telemetry.
 
-PeerPay does not implement a wallet, Message Box server, certificate issuer, or overlay service. It consumes those capabilities. Its “Recently Sent” list holds the last five sends in memory; it is not a durable payment ledger. There is no invoice, request-payment, fiat-conversion, or confirmation-tracking UI.
+PeerPay does not implement a wallet, Message Box server, certificate issuer, or overlay service. It consumes those capabilities. “Submitted this session” shows up to five sends in memory, including the platform fee where applicable. Check wallet history for the final debit and ask the recipient to confirm acceptance. There is no invoice, request-payment, fiat-conversion, or confirmation-tracking UI.
 
 ## Quick start
 

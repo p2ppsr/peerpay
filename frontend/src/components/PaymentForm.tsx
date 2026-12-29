@@ -5,28 +5,30 @@ import {
   ContactPage as ContactsIcon,
   QrCodeScanner as QrIcon,
   Person as PersonIcon,
-  CheckCircle as CheckIcon
+  Schedule as PendingIcon
 } from '@mui/icons-material'
 import { toast } from 'react-toastify'
 import { DisplayableIdentity } from '@bsv/sdk'
 import ContactModal from './ContactModal'
 import { sendPayment } from '../utils/peerPayClient'
 import { playSfx } from '../utils/sfx'
-import SatoshiAmount, { formatSatoshis } from './SatoshiAmount'
+import PaymentCost from './PaymentCost'
 import { creationRefusal, pendingReview } from '../utils/paymentReview'
-import { platformCharge, subtotal } from '../utils/paymentCosts'
+import { subtotal } from '../utils/paymentCosts'
 import SatoshiInput from './SatoshiInput'
 import { amountBand, reportTelemetryError, reportTelemetryEvent } from '../utils/telemetry'
 
 interface PaymentFormProps {
+  walletReady?: boolean
   onSend: (amount: number, recipient: string) => void
 }
 
+const focusHeading = (node: HTMLElement | null) => node?.focus()
 const abbreviateKey = (key: string) => `${key.slice(0, 12)}...${key.slice(-8)}`
 
 const pending = pendingReview('send')
 
-const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
+const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true }) => {
   const [recipient, setRecipient] = useState<DisplayableIdentity | null>(null)
   const [amountInSats, setAmountInSats] = useState(0)
   const [isSending, setIsSending] = useState(false)
@@ -89,10 +91,15 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
       return
     }
 
+    const { marker, pending: existing } = pending.begin()
+    if (!marker) {
+      if (existing) setReview(existing)
+      else setRefusal('Nothing sent. Allow site storage so PeerPay can flag an interrupted payment.')
+      return
+    }
     sending.current = true
     setIsSending(true)
     setRefusal(undefined)
-    pending.set(true)
     reportTelemetryEvent('payment.send_started', {
       surface: 'send',
       context: { amountBand: amountBand(amountInSats) }
@@ -103,10 +110,10 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
     } catch (error) {
       const reason = creationRefusal(error)
       if (reason) {
-        pending.set(false)
+        pending.clear(marker)
         setRefusal(reason)
       } else {
-        setReview(true)
+        setReview(marker)
       }
       reportTelemetryError('payment.send_failed', error, {
         surface: 'send',
@@ -118,13 +125,14 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
       sending.current = false
       setIsSending(false)
     }
-    pending.set(false)
+    pending.clear(marker)
     setSentPaymentDetails({ amount: amountInSats, recipient: finalRecipientKey })
     setShowPaymentSent(true)
     onSend(amountInSats, finalRecipientKey)
     void playSfx('send')
     reportTelemetryEvent('payment.send_succeeded', {
       surface: 'send',
+      tags: ['outcome:submitted'],
       context: { amountBand: amountBand(amountInSats) }
     })
   }
@@ -132,17 +140,21 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
   if (review) {
     return (
       <Box className='payment-form-root'>
-        <Alert severity='warning' sx={{ overflowWrap: 'anywhere' }}>
+        <Alert severity='warning' sx={{ overflowWrap: 'anywhere' }} tabIndex={-1} ref={focusHeading}>
           <AlertTitle>Payment unconfirmed</AlertTitle>
-          {recipient && <Box sx={{ mb: 1 }}><SatoshiAmount amount={amountInSats} /> to {recipient.name || abbreviateKey(recipient.identityKey)}</Box>}
+          {recipient && (
+            <Box sx={{ mb: 1 }}>
+              To {recipient.name || abbreviateKey(recipient.identityKey)}
+              <PaymentCost amount={amountInSats} />
+            </Box>
+          )}
           Check wallet history and ask the recipient before sending again. The payment may have gone through.
         </Alert>
         <Button
           variant='outlined' sx={{ minHeight: 44 }}
           onClick={() => {
             clearForm()
-            pending.set(false)
-            setReview(false)
+            setReview(pending.clear(review))
           }}
         >
           I checked wallet history
@@ -150,6 +162,8 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
       </Box>
     )
   }
+
+  if (!walletReady) return null
 
   if (showPaymentSent && sentPaymentDetails) {
     const recipientName = recipient?.name || 'Recipient'
@@ -160,20 +174,18 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
         <Paper
           className='peerpay-panel'
           sx={{
-            p: 3,
+            p: { xs: 1.5, sm: 3 },
             borderColor: 'rgba(95, 226, 196, 0.45)',
-            textAlign: 'center'
+            textAlign: 'center',
+            overflowWrap: 'anywhere'
           }}
         >
-          <CheckIcon sx={{ fontSize: 58, color: 'primary.main', mb: 1 }} />
-          <Typography variant='h5' component='h2' role='status' sx={{ mb: 1 }}>
-            Payment Sent
+          <PendingIcon sx={{ fontSize: 40, color: 'primary.main', mb: 1 }} />
+          <Typography variant='h5' component='h2' tabIndex={-1} ref={focusHeading} sx={{ mb: 1 }}>
+            Payment submitted
           </Typography>
-          <Box className='amount-inline amount-inline-sent' sx={{ mb: 2, justifyContent: 'center' }}>
-            <SatoshiAmount amount={sentPaymentDetails.amount} />
-          </Box>
-          <Typography variant='body2' color='text.secondary' sx={{ mb: 1 }}>
-            The recipient needs to accept the payment. Your total was {formatSatoshis(subtotal(sentPaymentDetails.amount))} before wallet fees.
+          <Typography variant='body2' role='status' color='text.secondary' sx={{ mb: 2 }}>
+            The recipient needs to accept this payment. Ask them to confirm it arrived.
           </Typography>
           <Box
             sx={{
@@ -201,10 +213,17 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
               </Typography>
             </Box>
           </Box>
+          <Box sx={{ mt: 2 }}><PaymentCost amount={sentPaymentDetails.amount} /></Box>
         </Paper>
-
+        <Box component='details'>
+          <Box component='summary' sx={{ cursor: 'pointer', minHeight: 44, py: 1, color: 'primary.main' }}>
+            How to check this payment
+          </Box>
+          Check wallet history for the final debit. The recipient can accept in PeerPay under Incoming Payments.
+          If you’re unsure, don’t pay again.
+        </Box>
         <Button className='send-payment-btn' variant='contained' onClick={handleOkClick}>
-          Send Another Payment
+          Done
         </Button>
       </Box>
     )
@@ -281,16 +300,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend }) => {
 
       {amountInSats > 0 && (
         <Box aria-live='polite' id='payment-cost' sx={{ overflowWrap: 'anywhere' }}>
-          {platformCharge > 0 && (
-            <Typography variant='body2' color='text.secondary'>
-              Metanet platform fee · {formatSatoshis(platformCharge)}
-            </Typography>
-          )}
-          <Typography sx={{ fontWeight: 600 }}>
-            {Number.isSafeInteger(subtotal(amountInSats))
-              ? `Total ${formatSatoshis(subtotal(amountInSats))} before wallet fees`
-              : 'Enter a smaller amount.'}
-          </Typography>
+          <PaymentCost amount={amountInSats} />
         </Box>
       )}
       <Button
