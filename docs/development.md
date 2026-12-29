@@ -4,7 +4,7 @@
 
 ## Frontend development
 
-Use Node 22.12+ in the Node 22 line. From the repository root:
+Use Node 22.23.4. From the repository root:
 
 ```sh
 cd frontend
@@ -29,10 +29,12 @@ There are two independent npm projects, not an npm workspace. `frontend/package-
 | `@bsv/sdk` | Wallet, identity, transaction, remittance, and cryptographic primitives. |
 | `@bsv/message-box-client` | Peer payment and message transport client. |
 | `@bsv/identity-react` / `@bsv/uhrp-react` | Identity discovery/display and hash-addressed media. |
-| `@babbage/go` | Wallet integration/onboarding wrapper. |
+| `@babbage/go` | Loaded only for ordinary sends on the two official HTTPS origins. Local and self-hosted copies use the wallet directly. |
 | `qr-scanner` / `qrcode` | Camera decoding / QR generation helpers. |
 | `react-toastify` | Outcome notifications. |
 | `@p2ppsr/lars` / `@p2ppsr/cars-cli` | Root local/cloud orchestration. |
+
+The frontend pins `@babbage/go` and scopes an SDK override to its funding dependency, `satoshi-shop-client`. Vite resolves both CommonJS and ES module consumers to the same SDK entry. [Funding tests](../frontend/src/utils/fundingCompatibility.test.ts) exercise the shop’s RPC, internalization and acknowledgement paths using a local transport stub. The [wallet request test](../frontend/src/utils/ActualFee.test.ts) guards the amount displayed to a customer against the real production adapter’s unsigned proposal.
 
 From `frontend/`:
 
@@ -43,9 +45,9 @@ npm run build
 npm audit
 ```
 
-The existing 16 tests cover amount parsing/formatting, transaction normalization, wallet-result adaptation, and telemetry redaction/bucketing. They do **not** prove live wallet integration, certificate discovery, actual camera behavior, successful refunds, or end-to-end payment completion. Use the [demo acceptance steps](demo.md) for those behaviors. There is no configured lint script; the old `eslintConfig` metadata is not a runnable lint check.
+The offline suite covers amounts, wallet bridges, the funding client, payment compatibility, interrupted inbox reads, duplicate submissions, return handling and telemetry. It runs on synthetic data. Use the [demo acceptance steps](demo.md) to check the actual wallet, service, browser and device.
 
-Documentation validation on 2026-10-09 used Node 22.21.1 for tests, TypeScript, and the Vite build. All passed. The build reports a large-chunk warning. The locked frontend dependency audit reported **9 findings (7 high, 2 moderate)**, including dependency chains under Identity React and Vitest; this documentation change does not remediate them. Re-run the audit for current details, review dependency migrations as behavior changes, and requalify wallet and identity flows. Do not treat a successful build or lockfile as a security certification.
+The build reports a large-chunk warning. The workflow checks that the startup JavaScript stays within 2.2 MB. Re-run npm audit for current dependency findings and qualify wallet and identity flows after any migration.
 
 ## Configuration map
 
@@ -95,9 +97,9 @@ LARS/CARS are optional for learning the frontend. Check the installed CLI help a
 
 ## Maintainer production workflow
 
-[deploy.yaml](../.github/workflows/deploy.yaml) runs on pushes to `master` and manual dispatch. It installs root locked dependencies, installs the current CARS CLI globally, builds configuration `1`, checks transport/project balance, and calls `cars release now 1`. It uses `CARS_PRIVATE_KEY` and optionally `CARS_WALLET_STORAGE` from GitHub repository secrets. Its balance step can fund the configured project. Do not run production commands to validate a README example.
+[deploy.yaml](../.github/workflows/deploy.yaml) verifies pull requests targeting `master`. It deploys on pushes to `master` and manual dispatch. It installs root locked dependencies, installs CARS CLI 1.2.35 globally, builds configuration `1`, checks transport/project balance, and calls `cars release now 1`. It uses `CARS_PRIVATE_KEY` and optionally `CARS_WALLET_STORAGE` from GitHub repository secrets. Its balance check requires at least one satoshi or a node-reported billing exemption. It stops without funding the project on a shortfall. Do not run production commands to validate a README example.
 
-The workflow's global `@latest` CLI installation means root `npm ci` alone does not freeze the entire release toolchain. The checked-in workflow does not explicitly run the frontend tests or TypeScript check; run them before release. A release command must succeed and emit `CARS_RELEASE_SUCCESS`; then corroborate the deployed revision and public assets and complete wallet-aware validation.
+Qualify the build and balance check together before updating the pinned deployment CLI. The deployment job requires the frontend tests, suite counts, TypeScript and bundle check to pass first. It checks that the CARS build did not change the verified frontend dependency files. A release command must succeed and emit `CARS_RELEASE_SUCCESS`; then corroborate the deployed revision and public assets and complete wallet-aware validation.
 
 Documentation-only commits can use GitHub's `[skip ci]` commit marker to avoid the push-triggered production rollout. That skips CI too, so perform local documentation/example checks. Runtime or dependency changes require normal release validation. For the operated Evans Creek service, follow the operator's source-owned availability and rollback procedures; this frontend guide does not replace them.
 

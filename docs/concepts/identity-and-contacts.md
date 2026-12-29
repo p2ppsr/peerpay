@@ -38,13 +38,13 @@ flowchart TD
     K --> P[BRC-29 payment to that counterparty]
 ```
 
-[PaymentForm.tsx](../../frontend/src/components/PaymentForm.tsx) mounts `IdentitySearchField` from `@bsv/identity-react`. With the locked Identity React `1.1.14`, its lookup utility calls either `IdentityClient.resolveByIdentityKey(..., true)` or `resolveByAttributes({ attributes: { any: query } }, true)`. The boolean enables contact participation. The wallet's underlying discovery methods return certificates; the SDK turns them into displayable identities. The component debounces and caches searches and guards against stale asynchronous results.
+[PaymentForm.tsx](../../frontend/src/components/PaymentForm.tsx) mounts Identity React 4’s `IdentitySearchField`. It resolves identity keys and attribute searches with contacts enabled, using fallback mode and a two-second contact timeout. The SDK maps discovery results to displayable identities. The component debounces queries and caches only complete successful results.
 
 Selection returns a `DisplayableIdentity`. PeerPay retains that object for the recipient card but passes **its `identityKey`** to `sendLivePayment`; it does not pay to the displayed email, avatar URL, or nickname. Incoming and recent-payment lists render `IdentityCard` for the sender/recipient key.
 
 ### Discovery has version-specific limits
 
-In the locked SDK `2.6.0`, the contact-inclusive path can fail when loading contacts fails. Its contact matching for attribute queries does not treat the `any` field as a search across contact names. Identity React `1.1.14` catches search failures and sets an empty results list. Consequently, “no results” can reflect permissions/service failure or query behavior, not just the absence of a person.
+When contact lookup fails, the public search can still return identities. Check discovery and contact permissions separately. A certificate result is independent of any nickname saved in the wallet’s contact list.
 
 The **Select Contact** modal uses a separate path: it calls `getContacts()` and filters the returned list locally by name, identity key, and abbreviated key. A contact may be selectable there even when public search does not find its nickname. A local name is not published as a public discovery attribute simply because it was saved.
 

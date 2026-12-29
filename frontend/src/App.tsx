@@ -1,17 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react'
-import { Container, Typography, Box, LinearProgress, Button, CircularProgress, Paper } from '@mui/material'
+import React, { useState } from 'react'
+import { Alert, Container, Typography, Box, LinearProgress, Button, CircularProgress, Paper } from '@mui/material'
 import PaymentForm from './components/PaymentForm'
-import PaymentList, { Payment } from './components/PaymentList'
+import PaymentList from './components/PaymentList'
 import RecentlySentList from './components/RecentlySentList'
 
 import './App.scss'
 import { toast } from 'react-toastify'
 
-// Import PeerPayClient
-import { IncomingPayment } from '@bsv/message-box-client'
-import constants from './utils/constants'
-import { peerPayClient } from './utils/peerPayClient'
-import { playSfx } from './utils/sfx'
+import { pendingReview } from './utils/paymentReview'
+import { useInbox } from './utils/useInbox'
 import SatoshiAmount from './components/SatoshiAmount'
 import { acceptIncomingPayment } from './utils/paymentCompatibility'
 import { reportTelemetryError, reportTelemetryEvent } from './utils/telemetry'
@@ -24,93 +21,19 @@ export interface SentPayment {
   id: string
 }
 
+const pendingReturn = pendingReview('return')
+
 const App: React.FC = () => {
-  const [payments, setPayments] = useState<Payment[]>([])
+  const { payments, inboxStatus, liveFailed, unreadable, refresh, finish } = useInbox()
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
-  const [loading, setLoading] = useState(false)
+  const [rowBusy, setRowBusy] = useState(false)
+  const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
   const [bulkAccepting, setBulkAccepting] = useState(false)
 
   const totalIncomingAmount = payments.reduce((sum, payment) => {
     const amount = Number(payment.token.amount)
     return sum + (Number.isFinite(amount) ? amount : 0)
   }, 0)
-
-  const fetchPayments = useCallback(async () => {
-    try {
-      setLoading(true)
-      const paymentsToReceive = await peerPayClient.listIncomingPayments(constants.messageboxURL)
-
-      const formattedPayments: Payment[] = paymentsToReceive.map((payment) => ({
-        ...payment,
-        token: {
-          ...payment.token,
-          transaction: payment.token.transaction
-        }
-      }))
-
-      setPayments(formattedPayments)
-      reportTelemetryEvent('payments.inbox_loaded', {
-        surface: 'inbox',
-        context: { paymentCount: formattedPayments.length }
-      })
-    } catch (error) {
-      console.error('[APP] Error fetching incoming payments:', error)
-      reportTelemetryError('payments.inbox_load_failed', error, { surface: 'inbox' })
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  // Load initial payments
-  useEffect(() => {
-    fetchPayments()
-  }, [fetchPayments])
-
-  // Listen for live payments
-  useEffect(() => {
-    let isSubscribed = true
-    const listenForPayments = async () => {
-      try {
-        // Pre-initialize overlay advertisement + WebSocket connection in parallel
-        // so the first sendLivePayment doesn't pay the init() latency.
-        await Promise.all([
-          peerPayClient.init(),
-          peerPayClient.initializeConnection()
-        ])
-
-        await peerPayClient.listenForLivePayments({
-          overrideHost: constants.messageboxURL,
-          onPayment: (payment: IncomingPayment) => {
-            if (!isSubscribed) return
-            const formattedPayment: Payment = {
-              ...payment,
-              token: {
-                ...payment.token,
-                transaction: payment.token.transaction
-              }
-            }
-
-            setPayments((prevPayments) => {
-              const exists = prevPayments.some(existing => existing.messageId === formattedPayment.messageId)
-              if (!exists) {
-                void playSfx('live')
-              }
-              return exists ? prevPayments : [...prevPayments, formattedPayment]
-            })
-            reportTelemetryEvent('payment.live_received', { surface: 'inbox' })
-          }
-        })
-      } catch (error) {
-        console.error('[APP] Error listening for live payments:', error)
-        reportTelemetryError('payments.live_listener_failed', error, { surface: 'inbox' })
-      }
-    }
-
-    listenForPayments()
-    return () => {
-      isSubscribed = false
-    }
-  }, [])
 
   // Handle payment sent
   const handlePaymentSent = (amount: number, recipient: string) => {
@@ -122,10 +45,10 @@ const App: React.FC = () => {
     }
 
     setRecentlySent(prev => [sentPayment, ...prev.slice(0, 4)]) // Keep only last 5 sent payments
-    fetchPayments() // Refresh incoming payments
+    refresh()
   }
   const handleAcceptAll = async () => {
-    if (!payments.length) return
+    if (!payments.length || rowBusy || bulkAccepting) return
     setBulkAccepting(true)
     reportTelemetryEvent('payments.bulk_accept_started', {
       surface: 'inbox',
@@ -134,20 +57,10 @@ const App: React.FC = () => {
     const results: Array<{ ok: boolean }> = []
     for (const p of payments) {
       try {
-        const formatted: IncomingPayment = {
-          messageId: p.messageId,
-          sender: p.sender,
-          token: {
-            ...p.token,
-            transaction: p.token.transaction as IncomingPayment['token']['transaction']
-          },
-          outputIndex: p.token.outputIndex ?? 0
-        }
-        await acceptIncomingPayment(formatted)
-        setPayments(prev => prev.filter(x => x.messageId !== p.messageId))
+        await acceptIncomingPayment(p)
+        finish(p)
         results.push({ ok: true })
       } catch (e) {
-        console.error('[APP] Failed to accept payment', p.messageId, e)
         reportTelemetryError('payment.accept_failed', e, { surface: 'inbox', tags: ['mode:bulk'] })
         results.push({ ok: false })
       }
@@ -155,7 +68,7 @@ const App: React.FC = () => {
     const accepted = results.filter(r => r.ok).length
     const failed = results.length - accepted
     if (accepted) toast.success(`Accepted ${accepted} payment${accepted !== 1 ? 's' : ''}.`)
-    if (failed) toast.error(`Failed to accept ${failed} payment${failed !== 1 ? 's' : ''}.`)
+    if (failed) toast.error(`${failed} payment${failed !== 1 ? 's' : ''} unconfirmed. Check wallet history before trying again.`)
     reportTelemetryEvent('payments.bulk_accept_finished', {
       surface: 'inbox',
       severity: failed ? 'warn' : 'info',
@@ -189,7 +102,7 @@ const App: React.FC = () => {
           <Typography variant='h6' component='h2' className='peerpay-section-title'>
             Incoming Payments
           </Typography>
-          {payments.length > 0 && (
+          {payments.length > 1 && (
             <Box
               sx={{
                 display: 'flex',
@@ -212,8 +125,8 @@ const App: React.FC = () => {
                 variant='contained'
                 color='primary'
                 onClick={handleAcceptAll}
-                disabled={bulkAccepting}
-                size='small'
+                disabled={bulkAccepting || rowBusy}
+                sx={{ minHeight: 44 }}
               >
                 {bulkAccepting ? (
                   <>
@@ -224,14 +137,39 @@ const App: React.FC = () => {
               </Button>
             </Box>
           )}
-          {loading && <LinearProgress sx={{ mb: 2, borderRadius: 999, bgcolor: 'rgba(132, 167, 214, 0.2)' }} />}
-          <PaymentList
-            payments={payments}
-            onUpdatePayments={(messageId: string) => {
-              setPayments(prev => prev.filter(p => p.messageId !== messageId))
-            }}
-            isBulkAccepting={bulkAccepting}
-          />
+          {returnUnconfirmed && (
+            <Alert severity='warning' sx={{ mb: 2 }} onClose={() => {
+              pendingReturn.set(false)
+              setReturnUnconfirmed(false)
+            }}>
+              Payment accepted. The return is unconfirmed. Check wallet history before sending again.
+            </Alert>
+          )}
+          {inboxStatus === 'loading' && (
+            <LinearProgress aria-label='Loading incoming payments' sx={{ mb: 2, borderRadius: 999 }} />
+          )}
+          {(inboxStatus === 'failed' || ((liveFailed || unreadable) && inboxStatus !== 'loading')) && (
+            <Alert severity='warning' sx={{ mb: 2, alignItems: 'center', '& .MuiAlert-message': { width: '100%' } }}>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+                <Box sx={{ flex: '1 1 11rem' }}>
+                  {inboxStatus === 'failed' ? 'Couldn’t load incoming payments.'
+                    : liveFailed ? 'Live updates paused. Check for new payments.'
+                    : 'Some incoming payments couldn’t be read. Check your wallet before trying again.'}
+                </Box>
+                <Button color='inherit' variant='outlined' sx={{ minHeight: 44 }} onClick={refresh}>Try again</Button>
+              </Box>
+            </Alert>
+          )}
+          {((inboxStatus === 'ready' && !liveFailed && !unreadable) || payments.length > 0) && (
+            <PaymentList
+              payments={payments}
+              onUpdatePayments={finish}
+              onBusy={setRowBusy}
+              onReturnUnconfirmed={() => setReturnUnconfirmed(true)}
+              returningDisabled={returnUnconfirmed}
+              isBulkAccepting={bulkAccepting || rowBusy}
+            />
+          )}
         </Paper>
       </Box>
     </Container>

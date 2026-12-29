@@ -122,6 +122,7 @@ body {
 
 .recipient-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   border-radius: 16px;
@@ -209,7 +210,9 @@ body {
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .amount-inline .MuiTypography-root {
@@ -323,4 +326,18 @@ body {
   .recipient-options-grid {
     grid-template-columns: 1fr;
   }
+}
+
+// The identity card reserves space for a copy control and normally refuses to
+// shrink. Keep long names and keys inside both payment lists at larger text sizes.
+.list-surface .MuiCardContent-root {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow-wrap: anywhere;
+
+  .MuiTypography-body2 { min-width: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .peerpay-shell { animation: none; }
 }

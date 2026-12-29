@@ -41,11 +41,11 @@ const RecentlySentList: React.FC<RecentlySentListProps> = ({ payments }) => {
             borderBottom: index < payments.length - 1 ? '1px solid rgba(168, 205, 242, 0.13)' : 'none'
           }}
         >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, width: '100%' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, width: '100%' }}>
             <Avatar sx={{ width: 34, height: 34, bgcolor: 'rgba(143, 180, 255, 0.2)', color: 'secondary.light' }}>
               <SendIcon sx={{ fontSize: 18 }} />
             </Avatar>
-            <Box sx={{ minWidth: 0, flex: 1 }}>
+            <Box sx={{ minWidth: 0, flex: '1 1 15rem' }}>
               <Box
                 sx={{
                   '& .MuiTypography-h6': {

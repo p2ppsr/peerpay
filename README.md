@@ -2,7 +2,7 @@
 
 **Learn to build identity-addressed Bitcoin SV payments with a browser app and a BRC-100 wallet.**
 
-PeerPay is a working React application for sending, receiving, accepting, and rejecting BSV payments. It demonstrates how to compose a wallet interface, identity discovery, encrypted Message Box delivery, and transaction proofs without running an application-specific backend. Babbage operates the [hosted app](https://peerpay.metanet.app/); compatible wallet implementations provide the wallet interface.
+PeerPay is a working React application for sending, receiving, accepting, and returning BSV payments. It demonstrates how to compose a wallet interface, identity discovery, encrypted Message Box delivery, and transaction proofs without running an application-specific backend. Babbage operates the [hosted app](https://peerpay.metanet.app/); compatible wallet implementations provide the wallet interface.
 
 This repository contains an application, not a published React component package. Clone it to run or study it. The payment client is `PeerPayClient` from **`@bsv/message-box-client`**. Both package manifests in this repository are private.
 
@@ -33,7 +33,7 @@ PeerPay does not implement a wallet, Message Box server, certificate issuer, or 
 
 ## Quick start
 
-Use **Node.js 22.12 or later in the Node 22 line** and npm. CI uses Node 22; the locked Vite version requires at least 22.12 on that line. For payment operations you also need an unlocked, funded BRC-100 wallet reachable by `WalletClient` from the browser or wallet-hosted WebView. Two separate wallet identities make the demo meaningful.
+Use **Node.js 22.23.4** and npm to match CI. For payment operations you also need an unlocked, funded BRC-100 wallet reachable by `WalletClient` from the browser or wallet-hosted WebView. Two separate wallet identities make the demo meaningful.
 
 ```sh
 git clone https://github.com/p2ppsr/peerpay.git
@@ -89,7 +89,9 @@ The client libraries perform most arrows; the React components orchestrate the u
 4. On Bob's side, observe the incoming row and choose **Accept**. Confirm the wallet records the received output and the row is removed.
 5. Reload both apps: wallet-backed data survives; Alice's in-memory recent-send list does not.
 
-Use the [full demo script](docs/demo.md) for expected results, delayed delivery, contact/QR demonstrations, and how to handle ambiguous failures. **Reject is financially meaningful:** below 2,000 sats the current path acknowledges without a refund; at or above 2,000 sats it accepts first and sends back `amount - 1,000`. This policy and its failure boundaries are explained [here](docs/concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo).
+Use the [full demo script](docs/demo.md) for expected results, delayed delivery, contact/QR demonstrations, and how to handle ambiguous failures. **Check the total before sending.** On the [two official HTTPS origins](frontend/src/utils/paymentCosts.ts), ordinary sends include a 103,301-sat Metanet platform fee through [Babbage Go](https://github.com/p2ppsr/babbage-go). Localhost and self-hosted copies use the wallet directly with no platform fee. Returns carry no platform fee anywhere. Wallet fees may still apply.
+
+**Return** is disabled below 2,000 sats. For larger amounts, confirm the net cost before the wallet accepts and sends back `amount - 1,000`. This policy and its failure boundaries are explained [here](docs/concepts/wallets-and-payments.md#reject-is-a-policy-not-an-undo).
 
 ## The concepts, with code to inspect
 
@@ -109,7 +111,8 @@ Use the [full demo script](docs/demo.md) for expected results, delayed delivery,
 README.md                  Builder entry point
 docs/                      Explanations, demos, exercises, troubleshooting
 frontend/
-  src/App.tsx              Inbox, live listener, bulk acceptance, recent sends
+  src/App.tsx              Bulk acceptance, status, recent sends
+  src/utils/useInbox.ts    Queue refresh, live delivery and receipt handling
   src/components/          Payment, identity/contact, QR, and amount UI
   src/utils/               Client composition, compatibility, telemetry, audio
   package-lock.json        Reproducible frontend dependencies
@@ -119,7 +122,7 @@ deployment-info.json       Frontend-only LARS/CARS configuration
 package-lock.json          Separate orchestration dependency lockfile
 ```
 
-The documented baseline is frontend `0.1.57`, with SDK `2.6.0`, Message Box client `2.4.1`, and Identity React `1.1.14` resolved in the frontend lockfile. These are the repository's versions, not a claim about the newest published packages. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
+The frontend `0.1.58` lockfile resolves SDK `4.4.0`, Message Box client `2.10.0`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
 
 ## Reuse and contribution
 

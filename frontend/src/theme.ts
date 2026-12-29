@@ -53,6 +53,10 @@ const web3Theme = createTheme({
     }
   },
   components: {
+    // Identity React labels the certification badge with a tooltip. Give the
+    // badge an image role so assistive technology can expose that label.
+    MuiBadge: { defaultProps: { role: 'img' } },
+    MuiAvatar: { defaultProps: { alt: '' } },
     MuiButton: {
       styleOverrides: {
         root: {

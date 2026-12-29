@@ -1,9 +1,13 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { compactPromptIcons } from './tooling/compact-prompt-icons.mjs'
+import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
-  plugins: [compactPromptIcons(), react()],
+  plugins: [react()],
+  resolve: {
+    // The funding client uses CommonJS while the app uses ES modules. Keep one SDK.
+    alias: [{ find: /^@bsv\/sdk$/, replacement: fileURLToPath(import.meta.resolve('@bsv/sdk')) }]
+  },
   build: {
     outDir: 'build'
   },

@@ -1,0 +1,373 @@
+// @vitest-environment jsdom
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { LockingScript, Transaction } from '@bsv/sdk'
+import type { IncomingPayment } from '@bsv/message-box-client'
+import App from './App'
+
+const client = vi.hoisted(() => ({
+  listIncomingPaymentsPage: vi.fn(), init: vi.fn(), getIdentityKey: vi.fn(),
+  listenForLivePayments: vi.fn(), initializeConnection: vi.fn(), disconnectWebSocket: vi.fn(),
+  acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn(), onLiveStatus: vi.fn(), joinRoom: vi.fn()
+}))
+vi.mock('./utils/peerPayClient', () => ({ peerPayClient: client, sendReturn: client.sendPayment }))
+vi.mock('./utils/constants', () => ({ default: { messageboxURL: 'https://relay.invalid' } }))
+vi.mock('./utils/telemetry', () => ({ reportTelemetryEvent: vi.fn(), reportTelemetryError: vi.fn(), amountBand: vi.fn() }))
+vi.mock('./utils/sfx', () => ({ playSfx: vi.fn() }))
+vi.mock('./components/RecentlySentList', () => ({ default: () => null }))
+vi.mock('./components/PaymentForm', () => ({ default: () => null }))
+vi.mock('@bsv/identity-react', () => ({ IdentityCard: () => 'Example sender' }))
+vi.mock('react-toastify', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }))
+
+// Real App, list, acceptance wrapper and parser. No wallet or network.
+function fixture(messageId: string, amount = 100): IncomingPayment {
+  const tx = new Transaction()
+  tx.addOutput({ satoshis: amount, lockingScript: LockingScript.fromHex('51') })
+  return {
+    messageId, sender: '02' + '11'.repeat(32),
+    token: { amount, transaction: tx.toAtomicBEEF(), customInstructions: { derivationPrefix: 'AQ==', derivationSuffix: 'Ag==' } }
+  }
+}
+const first = fixture('first')
+const second = fixture('second', 200)
+const accepted = { paymentResult: { accepted: true } }
+const failure = new Error('offline')
+let read: ReturnType<typeof Promise.withResolvers<IncomingPayment[]>>
+let live: (payment: IncomingPayment) => void
+let status: (change: { state: string, rooms?: string[] }) => void
+let root: Root
+const rows = () => Array.from(document.querySelectorAll('li'))
+const button = (name: string) => {
+  const el = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.match(name === 'Accept' ? /^Accept$/ : new RegExp('^' + name)))
+  if (!el) throw Error('Missing control: ' + name)
+  return el
+}
+const click = (name: string) => act(async () => button(name).click())
+const mount = async () => {
+  root = createRoot(document.body.appendChild(document.createElement('main')))
+  await act(async () => root.render(<App />))
+}
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  localStorage.clear()
+  sessionStorage.clear()
+  client.getIdentityKey.mockResolvedValue('fixture-wallet')
+  client.disconnectWebSocket.mockResolvedValue(undefined)
+  client.onLiveStatus.mockImplementation(fn => { status = fn; return () => {} })
+  client.listenForLivePayments.mockImplementation(({ onPayment }) => { live = onPayment })
+  client.listIncomingPaymentsPage.mockImplementation(() => {
+    read = Promise.withResolvers<IncomingPayment[]>()
+    return read.promise.then(payments => ({ payments, hasMore: false, skipped: 0 }))
+  })
+  client.acceptPayment.mockResolvedValue(accepted)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.replaceChildren()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.resetAllMocks()
+})
+
+it('offers an accessible read retry instead of false emptiness, and shows a verified empty inbox', async () => {
+  await mount()
+  await act(async () => read.reject(failure))
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('incoming payments')
+  expect(document.body.textContent).not.toContain('No incoming payments')
+  await click('Try again')
+  expect(document.querySelector('[role=progressbar]')).toBeTruthy()
+  await act(async () => read.resolve([]))
+  expect(document.body.textContent).toContain('No incoming payments')
+  expect(client.listIncomingPaymentsPage).toHaveBeenCalledTimes(2)
+  expect(client.listenForLivePayments).toHaveBeenCalledTimes(1)
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+  expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+for (const mode of ['initial', 'retry']) {
+  it.each([
+    { name: 'empty', list: [], count: 1 },
+    { name: 'different', list: [second], count: 2 },
+    { name: 'duplicate', list: [first, first], count: 1 }
+  ])('keeps a live arrival across a late $name ' + mode + ' result', async ({ list, count }) => {
+    await mount()
+    if (mode === 'retry') {
+      await act(async () => read.reject(failure))
+      await click('Try again')
+    }
+    await act(async () => { live(first); live(first) })
+    await act(async () => read.resolve(list))
+    expect(rows()).toHaveLength(count)
+    expect(rows().some(row => row.textContent?.includes('100 sats'))).toBe(true)
+  })
+
+  it('suppresses completed rows in a delayed ' + mode + ' result and duplicate notification', async () => {
+    await mount()
+    if (mode === 'retry') {
+      await act(async () => read.reject(failure))
+      await click('Try again')
+    }
+    await act(async () => live(first))
+    await click('Accept')
+    expect(rows()).toHaveLength(0)
+    await act(async () => { read.resolve([first]); live(first) })
+    expect(rows()).toHaveLength(0)
+    expect(client.acceptPayment).toHaveBeenCalledTimes(1)
+  })
+}
+
+it('preserves existing live rows on another failure and reconnects a failed listener only once', async () => {
+  client.listenForLivePayments.mockRejectedValueOnce(failure)
+  await mount()
+  await act(async () => read.resolve([first]))
+  expect(document.querySelector('[role=alert]')?.textContent).toMatch(/live/i)
+  await click('Try again')
+  await act(async () => { live(second); read.reject(failure) })
+  expect(rows()).toHaveLength(2)
+  await click('Try again')
+  expect(client.listenForLivePayments).toHaveBeenCalledTimes(2)
+  expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+it('catches up by reading once when a disconnected listener comes back', async () => {
+  await mount()
+  await act(async () => read.resolve([]))
+  await act(async () => status({ state: 'reconnecting' }))
+  expect(document.body.textContent).not.toContain('No incoming payments')
+  await act(async () => { status({ state: 'live' }); status({ state: 'live' }) })
+  expect(client.listIncomingPaymentsPage).toHaveBeenCalledTimes(2)
+  await act(async () => read.resolve([first]))
+  expect(rows()).toHaveLength(1)
+  expect(client.listenForLivePayments).toHaveBeenCalledTimes(1)
+})
+
+it('checks the queue on resume and ignores an older response', async () => {
+  await mount()
+  const stale = read
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  await act(async () => read.resolve([first]))
+  await act(async () => stale.resolve([]))
+  expect(client.listIncomingPaymentsPage).toHaveBeenCalledTimes(2)
+  expect(rows()).toHaveLength(1)
+})
+
+it('forwards the exact SDK object so the relay remains bound on individual acceptance', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  expect(client.acceptPayment.mock.calls[0][0]).toBe(first)
+})
+
+it('keeps an unconfirmed row, blocks a concurrent bulk action, and makes no refund on a tiny payment', async () => {
+  const pending = Promise.withResolvers<unknown>()
+  client.acceptPayment.mockReturnValueOnce(pending.promise)
+  await mount()
+  await act(async () => read.resolve([first, second]))
+  expect(button('Return').disabled).toBe(true)
+  await act(async () => rows()[0].querySelector('button')!.click())
+  expect(button('Accept All').disabled).toBe(true)
+  await act(async () => pending.resolve({ paymentResult: { accepted: false } }))
+  expect(rows()).toHaveLength(2)
+  expect(client.sendPayment).not.toHaveBeenCalled()
+  expect(client.rejectPayment).not.toHaveBeenCalled()
+})
+
+it('remembers only confirmed bulk results after reopening, scoped to the same wallet', async () => {
+  await mount()
+  await act(async () => read.resolve([first, second]))
+  client.acceptPayment.mockResolvedValueOnce(accepted).mockRejectedValueOnce(failure)
+  await click('Accept All')
+  expect(rows()).toHaveLength(1)
+  expect(client.acceptPayment.mock.calls[0][0]).toBe(first)
+  await act(async () => { live(first); live(second) })
+  expect(rows()).toHaveLength(1)
+  await act(async () => root.unmount())
+  await mount()
+  await act(async () => read.resolve([first, second]))
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].textContent).toContain('200 sats')
+  expect(JSON.stringify(localStorage)).not.toMatch(/fixture-wallet|first|second|AQ==/)
+  await act(async () => root.unmount())
+  client.getIdentityKey.mockResolvedValue('other-wallet')
+  await mount()
+  await act(async () => read.resolve([first, second]))
+  expect(rows()).toHaveLength(2)
+})
+
+it('preserves completed rows in memory if the browser denies storage', async () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+  await mount()
+  await act(async () => live(first))
+  await click('Accept')
+  await act(async () => live(first))
+  expect(rows()).toHaveLength(0)
+})
+
+it('retains a live arrival between a failed read and a late empty retry, then reconciles after listing', async () => {
+  await mount()
+  await act(async () => { live(first); read.reject(failure) })
+  await click('Try again')
+  await act(async () => read.resolve([]))
+  expect(rows()).toHaveLength(1)
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  await act(async () => read.resolve([first]))
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  await act(async () => read.resolve([]))
+  expect(rows()).toHaveLength(0)
+})
+
+it('reports a stalled read, retries without reattaching, and ignores late data', async () => {
+  vi.useFakeTimers()
+  await mount()
+  const stale = read
+  await act(async () => vi.advanceTimersByTime(20_000))
+  await click('Try again')
+  await act(async () => read.resolve([first]))
+  await act(async () => stale.resolve([]))
+  expect(rows()).toHaveLength(1)
+  expect(client.listenForLivePayments).toHaveBeenCalledTimes(1)
+})
+
+it('rejoins a refused room without a second listener', async () => {
+  await mount()
+  await act(async () => read.resolve([]))
+  await act(async () => status({ state: 'live', rooms: [] }))
+  await click('Try again')
+  await act(async () => read.resolve([first]))
+  expect(rows()).toHaveLength(1)
+  expect(client.joinRoom).toHaveBeenCalledWith('payment_inbox', 'https://relay.invalid')
+  expect(client.listenForLivePayments).toHaveBeenCalledTimes(1)
+})
+
+it('shows a distinct transaction when the relay reuses a completed message ID', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => root.unmount())
+  await mount()
+  const replacement = fixture('first')
+  const tx = new Transaction()
+  tx.addOutput({ satoshis: 100, lockingScript: LockingScript.fromHex('52') })
+  replacement.token.transaction = tx.toAtomicBEEF()
+  await act(async () => read.resolve([replacement]))
+  expect(rows()).toHaveLength(1)
+  await click('Accept')
+  expect(client.acceptPayment.mock.calls[1][0]).toBe(replacement)
+})
+
+it('explains a return, allows cancellation and never repeats an uncertain return after credit', async () => {
+  const original = fixture('return', 5000)
+  client.sendPayment.mockRejectedValueOnce(failure)
+  await mount()
+  await act(async () => read.resolve([original]))
+  await click('Return')
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('4,000 sats')
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('No platform fee')
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('1,000 sats before wallet fees')
+  expect(document.querySelector('[role=dialog]')?.textContent).not.toContain('103,301')
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+  await click('Cancel')
+  expect(client.sendPayment).not.toHaveBeenCalled()
+  await click('Return')
+  await click('Return 4,000')
+  expect(client.acceptPayment.mock.calls[0][0]).toBe(original)
+  expect(client.sendPayment).toHaveBeenCalledWith({ recipient: original.sender, amount: 4000 })
+  expect(document.querySelector('[role=alert]')?.textContent).toMatch(/wallet history/i)
+  await act(async () => live(original))
+  expect(rows()).toHaveLength(0)
+  expect(client.sendPayment).toHaveBeenCalledTimes(1)
+  await act(async () => root.unmount())
+  await mount()
+  await act(async () => read.resolve([original]))
+  expect(document.querySelector('[role=alert]')?.textContent).toMatch(/wallet history/i)
+  expect(rows()).toHaveLength(0)
+  expect(client.sendPayment).toHaveBeenCalledTimes(1)
+})
+
+it('uses the raw page cursor through unreadable notices and never reports a partial page as empty', async () => {
+  client.listIncomingPaymentsPage.mockResolvedValueOnce({ hasMore: true, skipped: 2, payments: [], nextOffset: 2 })
+  await mount()
+  expect(client.listIncomingPaymentsPage.mock.calls[1][0].offset).toBe(2)
+  await act(async () => read.resolve([first]))
+  expect(rows()).toHaveLength(1)
+  expect(document.querySelector('[role=alert]')?.textContent).toMatch(/couldn’t be read/)
+  await click('Try again')
+  await act(async () => read.resolve([]))
+  expect(document.querySelector('[role=alert]')).toBeNull()
+})
+
+it('aborts superseded reads without retrying payments', async () => {
+  await mount()
+  const { signal } = client.listIncomingPaymentsPage.mock.calls[0][0]
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  expect(signal.aborted).toBe(true)
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+})
+
+it('keeps each confirmed transaction hidden even if a reused ID later replays its first notice', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  const replacement = fixture('first', 200)
+  await act(async () => live(replacement))
+  expect(rows()).toHaveLength(1)
+  await click('Accept')
+  await act(async () => root.unmount())
+  await mount()
+  await act(async () => read.resolve([first]))
+  expect(rows()).toHaveLength(0)
+  expect(client.acceptPayment).toHaveBeenCalledTimes(2)
+})
+
+it('polls only visible tabs and does not reauthorize or send when a tab resumes', async () => {
+  vi.useFakeTimers()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await mount()
+  await act(async () => read.resolve([first]))
+  await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+  expect(client.listIncomingPaymentsPage).toHaveBeenCalledTimes(1)
+  hidden.mockReturnValue(false)
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  await act(async () => read.resolve([first]))
+  await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+  expect(client.listIncomingPaymentsPage).toHaveBeenCalledTimes(3)
+  await act(async () => read.resolve([first, second]))
+  expect(rows()).toHaveLength(2)
+  expect(client.getIdentityKey).toHaveBeenCalledTimes(1)
+  expect(client.sendPayment).not.toHaveBeenCalled()
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+})
+
+it('keeps earlier rows if a later page fails, and recovers from the beginning on retry', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  client.listIncomingPaymentsPage.mockResolvedValueOnce({ hasMore: true, payments: [second], nextOffset: 1 })
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  await act(async () => read.reject(failure))
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].textContent).toContain('100 sats')
+  await click('Try again')
+  expect(client.listIncomingPaymentsPage.mock.lastCall?.[0].offset).toBe(0)
+  await act(async () => read.resolve([first, second]))
+  expect(rows()).toHaveLength(2)
+})
+
+it('suppresses another delivery ID for the same completed transaction and output', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => live({ ...first, messageId: 'redelivery' }))
+  expect(rows()).toHaveLength(0)
+  expect(client.acceptPayment).toHaveBeenCalledTimes(1)
+})
+
+it('offers one acceptance for simultaneous duplicate deliveries of a single output', async () => {
+  await mount()
+  await act(async () => read.resolve([first, { ...first, messageId: 'other' }]))
+  await act(async () => live({ ...first, messageId: 'third' }))
+  expect(rows()).toHaveLength(1)
+  await click('Accept')
+  expect(client.acceptPayment).toHaveBeenCalledTimes(1)
+  expect(rows()).toHaveLength(0)
+})

@@ -31,7 +31,33 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm test
+      - run: npm test -- --reporter=json --outputFile=payment-test-results.json
+      - name: Require complete passing payment source coverage
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict'
+          import fs from 'node:fs'
+          const report = JSON.parse(fs.readFileSync('payment-test-results.json', 'utf8'))
+          assert.equal(report.success, true)
+          assert.equal(report.numFailedTests, 0)
+          assert.equal(report.numPendingTests, 0)
+          assert.equal(report.numTodoTests, 0)
+          const minimums = {
+            'paymentCompatibilitySafety.test.ts': 9,
+            'App.inbox.test.tsx': 28,
+            'PaymentForm.test.tsx': 6,
+            'CompatiblePeerPayClient.test.ts': 4,
+            'PaymentTransport.test.ts': 2,
+            'ActualFee.test.ts': 3,
+            'fundingCompatibility.test.ts': 2
+          }
+          for (const [file, minimum] of Object.entries(minimums)) {
+            const suite = report.testResults.find(result => result.name.endsWith('/' + file))
+            assert(suite && suite.assertionResults.length >= minimum, 'Missing payment coverage in ' + file)
+            assert(suite.assertionResults.every(result => result.status === 'passed'))
+          }
+          assert(report.numPassedTests >= 70)
+          JS
       - run: npx tsc --noEmit
       - run: npm run build
       - name: Bound startup JavaScript
@@ -43,6 +69,13 @@ jobs:
             throw new Error('PeerPay startup bundle exceeds its reviewed 2.2 MB budget')
           }
           JS
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: payment-source-results
+          path: frontend/payment-test-results.json
+          if-no-files-found: warn
 
   deploy:
     name: Verify and deploy
@@ -67,11 +100,14 @@ jobs:
       - name: Install locked deployment dependencies
         run: npm ci
 
-      - name: Install current CARS CLI
-        run: npm install --global @p2ppsr/cars-cli@latest
+      - name: Install qualified CARS CLI
+        run: npm install --global @p2ppsr/cars-cli@1.2.35
 
-      - name: Build CARS artifact
-        run: cars build 1
+      - name: Build CARS artifact with the verified dependency lock
+        run: |
+          npm ci --prefix frontend
+          cars build 1
+          git diff --exit-code -- frontend/package.json frontend/package-lock.json
 
       - name: Check CARS transport and project balance
         env:
@@ -95,8 +131,7 @@ jobs:
             --key "$CARS_PRIVATE_KEY" \
             --network mainnet \
             "${storage_args[@]}" \
-            --min 1 \
-            --topup-to 250000
+            --min 1
 
       - name: Release CARS artifact
         env:
