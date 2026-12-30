@@ -28,12 +28,19 @@ const abbreviateKey = (key: string) => `${key.slice(0, 12)}...${key.slice(-8)}`
 
 const pending = pendingReview('send')
 
+// A marker from another tab carries no payment details. Never attach the
+// current draft to a different attempt, even if both payments look alike.
+type Review = { marker: string, blockedDraft?: boolean, payment?: { recipient: string, amount: number } }
+function storedReview(marker: string | null): Review | undefined {
+  return marker ? { marker } : undefined
+}
+
 const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true }) => {
   const [recipient, setRecipient] = useState<DisplayableIdentity | null>(null)
   const [amountInSats, setAmountInSats] = useState(0)
   const [isSending, setIsSending] = useState(false)
   const sending = useRef(false)
-  const [review, setReview] = useState(pending.read)
+  const [review, setReview] = useState(() => storedReview(pending.read()))
   const [refusal, setRefusal] = useState<string>()
   const [showContactModal, setShowContactModal] = useState(false)
   const [contactModalOpenMode, setContactModalOpenMode] = useState<'contacts' | 'scan'>('contacts')
@@ -93,7 +100,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
 
     const { marker, pending: existing } = pending.begin()
     if (!marker) {
-      if (existing) setReview(existing)
+      if (existing) setReview({ marker: existing, blockedDraft: true })
       else setRefusal('Nothing sent. Allow site storage so PeerPay can flag an interrupted payment.')
       return
     }
@@ -113,7 +120,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
         pending.clear(marker)
         setRefusal(reason)
       } else {
-        setReview(marker)
+        setReview({ marker, payment: { recipient: recipient.name || abbreviateKey(finalRecipientKey), amount: amountInSats } })
       }
       reportTelemetryError('payment.send_failed', error, {
         surface: 'send',
@@ -140,22 +147,23 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
   if (review) {
     return (
       <Box className='payment-form-root'>
-        <Alert severity='warning' sx={{ overflowWrap: 'anywhere' }} tabIndex={-1} ref={focusHeading}>
-          <AlertTitle>Check before sending again</AlertTitle>
-          {recipient && (
+        <Alert key={review.marker} severity='warning' sx={{ overflowWrap: 'anywhere' }} tabIndex={-1} ref={focusHeading}>
+          <AlertTitle>{review.blockedDraft ? 'No new payment was sent' : 'Check before sending again'}</AlertTitle>
+          {review.payment && (
             <Box sx={{ mb: 1 }}>
-              To {recipient.name || abbreviateKey(recipient.identityKey)}
-              <PaymentCost amount={amountInSats} />
+              To {review.payment.recipient}
+              <PaymentCost amount={review.payment.amount} />
             </Box>
           )}
-          Your payment may have gone through. Check wallet history and ask the recipient if it arrived.
+          {review.blockedDraft ? 'Check wallet history for the earlier payment. Ask the recipient if it arrived.'
+            : 'Your payment may have gone through. Check wallet history and ask the recipient if it arrived.'}
         </Alert>
         <Button
           variant='outlined' sx={{ minHeight: 44 }}
           aria-label='I checked wallet history for this payment'
           onClick={() => {
             clearForm()
-            setReview(pending.clear(review))
+            setReview(storedReview(pending.clear(review.marker)))
           }}
         >
           I checked wallet history

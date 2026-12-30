@@ -201,3 +201,36 @@ it('stops before contacting the wallet when interrupted sends cannot be flagged'
   expect(document.querySelector('[role=alert]')?.textContent).toContain('Nothing sent')
   expect(send).not.toHaveBeenCalled()
 })
+
+it('keeps an unsent draft separate from an interrupted payment in another tab', async () => {
+  await prepare()
+  const review = pendingReview('send')
+  const old = review.begin().marker
+  expect(old).toBeTruthy()
+  await act(async () => button('Send Payment')!.click())
+  const warning = document.querySelector('[role=alert]')!
+  expect(warning.textContent).not.toContain('Example Person')
+  expect(warning.textContent).not.toContain('5,000')
+  expect(warning.textContent).toContain('No new payment was sent')
+  expect(warning.textContent).toContain('earlier payment')
+  expect(document.activeElement).toBe(warning)
+  expect(review.read()).toBe(old)
+  expect(button('Send Payment')).toBeUndefined()
+  expect(send).not.toHaveBeenCalled()
+  expect(onSend).not.toHaveBeenCalled()
+  // A different tab replaced this warning before the user finished checking.
+  review.clear(old!)
+  const newer = review.begin().marker
+  button('I checked wallet history')!.focus()
+  await act(async () => button('I checked wallet history')!.click())
+  expect(review.read()).toBe(newer)
+  expect(document.activeElement).toBe(document.querySelector('[role=alert]'))
+  expect(document.body.textContent).toContain('Check before sending again')
+  expect(document.body.textContent).not.toContain('No new payment was sent')
+  expect(button('Send Payment')).toBeUndefined()
+  await act(async () => button('I checked wallet history')!.click())
+  expect(review.read()).toBeNull()
+  expect(button('Choose')).toBeDefined()
+  expect(document.querySelector('input')!.value).toBe('')
+  expect(send).not.toHaveBeenCalled()
+})
