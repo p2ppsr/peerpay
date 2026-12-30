@@ -89,6 +89,7 @@ export function useInbox() {
   const [payments, setPayments] = useState<IncomingPayment[]>([])
   const [inboxStatus, setInboxStatus] = useState<'connecting' | 'disconnected' | 'loading' | 'ready' | 'failed'>('connecting')
   const [connectionHint, setConnectionHint] = useState<string>()
+  const [offline, setOffline] = useState(() => navigator.onLine === false)
   const [unreadable, setUnreadable] = useState(false)
   const [liveFailed, setLiveFailed] = useState(false)
   const current = useRef(new Map<string, IncomingPayment>())
@@ -170,28 +171,34 @@ export function useInbox() {
       reading = true
       if (!background) setInboxStatus(completed.current ? 'loading' : 'connecting')
       clearTimeout(timeout)
-      function fail(error: unknown) {
+      let stage: 'network' | 'identity' = 'network'
+      function fail(error: unknown, timedOut = false) {
         if (!active || n !== request) return
         ++request
         controller?.abort()
         clearTimeout(timeout)
         reading = false
         if (!completed.current) {
-          setConnectionHint(error instanceof WalletNetworkError ? error.message : undefined)
+          setConnectionHint(timedOut
+            ? 'Your wallet hasn’t responded. Check for a request in your wallet before reconnecting.'
+            : error instanceof WalletNetworkError ? error.message : undefined)
           setInboxStatus('disconnected')
-          reportTelemetryEvent('payments.wallet_connection_failed', { surface: 'inbox', severity: 'warn' })
+          reportTelemetryEvent('payments.wallet_connection_failed', {
+            surface: 'inbox', severity: 'warn', context: { stage, timedOut }
+          })
           return
         }
         setInboxStatus('failed')
         reportTelemetryError('payments.inbox_load_failed', error, { surface: 'inbox' })
       }
-      timeout = setTimeout(() => fail(new Error('Inbox request timed out')), 20_000)
+      timeout = setTimeout(() => fail(new Error('Inbox request timed out'), true), 20_000)
       try {
         if (!completed.current) {
           pauseConnection(true)
           // Check before SDK initialization caches the wallet identity.
           const network = await peerPayClient.receiptNetwork()
           if (!active || n !== request) return
+          stage = 'identity'
           await peerPayClient.init()
           if (!active || n !== request) return
           const identity = await peerPayClient.getIdentityKey()
@@ -250,10 +257,15 @@ export function useInbox() {
         if (!connecting) void read()
       }
     })
-    const resume = () => { if (completed.current) void read() }
+    const connectivity = () => setOffline(navigator.onLine === false)
+    const resume = () => {
+      connectivity()
+      if (completed.current) void read()
+    }
     const visible = () => { if (!document.hidden) resume() }
     const restore = (event: PageTransitionEvent) => { if (event.persisted) resume() }
     refresh.current = () => { if (!reading || completed.current) void read() }
+    window.addEventListener('offline', connectivity)
     window.addEventListener('online', resume)
     window.addEventListener('pageshow', restore)
     document.addEventListener('visibilitychange', visible)
@@ -261,7 +273,9 @@ export function useInbox() {
     const poll = setInterval(() => {
       if (!reading && !document.hidden && completed.current) void read(true)
     }, 60_000)
-    if (needsConnection()) setInboxStatus('disconnected')
+    // The browser may misreport connectivity. Skip the automatic wallet
+    // prompt when offline, keeping an explicit connection available.
+    if (needsConnection() || navigator.onLine === false) setInboxStatus('disconnected')
     else void read()
     return () => {
       active = false
@@ -269,6 +283,7 @@ export function useInbox() {
       refresh.current = () => {}
       clearInterval(poll)
       clearTimeout(timeout)
+      window.removeEventListener('offline', connectivity)
       window.removeEventListener('online', resume)
       window.removeEventListener('pageshow', restore)
       document.removeEventListener('visibilitychange', visible)
@@ -277,5 +292,9 @@ export function useInbox() {
     }
   }, [])
 
-  return { payments, paymentKey: completed.current?.id, inboxStatus, liveFailed, unreadable, connectionHint, refresh: () => refresh.current(), finish }
+  return {
+    payments, paymentKey: completed.current?.id, inboxStatus, liveFailed, unreadable,
+    connectionHint: offline ? 'You may be offline. Check your internet connection, then connect your wallet.' : connectionHint,
+    refresh: () => refresh.current(), finish
+  }
 }

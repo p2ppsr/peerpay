@@ -6,6 +6,7 @@ import { Hash, LockingScript, MerklePath, Transaction, Utils } from '@bsv/sdk'
 import type { IncomingPayment } from '@bsv/message-box-client'
 import App from './App'
 import { WalletNetworkError } from './utils/paymentReview'
+import { reportTelemetryEvent } from './utils/telemetry'
 import { toast } from 'react-toastify'
 
 const client = vi.hoisted(() => ({
@@ -278,7 +279,7 @@ it('explains a return, allows cancellation and never repeats an uncertain return
   await click('Return 4,000')
   expect(client.acceptPayment.mock.calls[0][0]).toBe(original)
   expect(client.sendPayment).toHaveBeenCalledWith({ recipient: original.sender, amount: 4000 })
-  expect(document.querySelector('[role=alert]')?.textContent).toContain('Check before sending again')
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('Check your return')
   expect(document.querySelector('[role=alert]')?.textContent).toContain('Your return may have gone through')
   expect(document.querySelector('[role=alert]')?.textContent).toContain('ask the sender')
   expect(document.querySelector('[role=alert]')?.textContent).not.toMatch(/unconfirmed|pending|mining/i)
@@ -293,8 +294,10 @@ it('explains a return, allows cancellation and never repeats an uncertain return
   expect(document.querySelector('[role=alert]')?.textContent).toMatch(/wallet history/i)
   expect(rows()).toHaveLength(0)
   expect(client.sendPayment).toHaveBeenCalledTimes(1)
+  expect(document.body.textContent).not.toContain('No incoming payments')
   expect(button('I checked wallet history').getAttribute('aria-label')).toBe('I checked wallet history for this return')
   await click('I checked wallet history')
+  expect(document.body.textContent).toContain('No incoming payments')
   expect(document.querySelector('[role=alert]')).toBeNull()
   expect(client.sendPayment).toHaveBeenCalledTimes(1)
   expect(client.acceptPayment).toHaveBeenCalledTimes(1)
@@ -494,12 +497,64 @@ it('explains a network mismatch before caching the identity and lets the user sw
   expect(client.acceptPayment).not.toHaveBeenCalled()
 })
 
+it('leaves an offline launch to the user, including after reconnection and tab restore', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  localStorage.setItem('peerpay:return-unconfirmed:v1', 'existing')
+  await mount()
+  expect(document.querySelector('[role=status]')?.textContent).toMatch(/offline/i)
+  expect(document.body.textContent).toContain('Your return may have gone through')
+  expect(document.body.textContent).not.toContain('No incoming payments')
+  online.mockReturnValue(true)
+  await act(async () => {
+    window.dispatchEvent(new Event('online'))
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+  })
+  expect(document.querySelector('[role=status]')?.textContent).toContain('allow PeerPay')
+  expect(client.receiptNetwork).not.toHaveBeenCalled()
+  expect(client.init).not.toHaveBeenCalled()
+  expect(reportTelemetryEvent).not.toHaveBeenCalled()
+  await click('Connect wallet')
+  await act(async () => read.resolve([first]))
+  expect(rows()).toHaveLength(1)
+  expect(client.init).toHaveBeenCalledOnce()
+  expect(client.sendPayment).not.toHaveBeenCalled()
+  expect(localStorage.getItem('peerpay:return-unconfirmed:v1')).toBe('existing')
+})
+
+it('allows an explicit connection even if the browser offline hint is wrong', async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  await mount()
+  expect(client.receiptNetwork).not.toHaveBeenCalled()
+  await click('Connect wallet')
+  await act(async () => read.resolve([first]))
+  expect(client.init).toHaveBeenCalledOnce()
+  expect(rows()).toHaveLength(1)
+})
+
+it('distinguishes an unanswered wallet prompt from a failed inbox read', async () => {
+  vi.useFakeTimers()
+  const access = Promise.withResolvers<void>()
+  client.init.mockReturnValueOnce(access.promise)
+  await mount()
+  await act(async () => vi.advanceTimersByTime(20_000))
+  expect(document.querySelector('[role=status]')?.textContent).toContain('Check for a request')
+  expect(reportTelemetryEvent).toHaveBeenCalledWith('payments.wallet_connection_failed', {
+    surface: 'inbox', severity: 'warn', context: { stage: 'identity', timedOut: true }
+  })
+  await act(async () => access.resolve())
+  expect(client.listIncomingPaymentsPage).not.toHaveBeenCalled()
+  expect(client.initializeConnection).not.toHaveBeenCalled()
+})
+
 it.each(['init', 'getIdentityKey', 'receiptNetwork'] as const)('waits for explicit reconnect after a wallet %s failure', async method => {
   vi.useFakeTimers()
   client[method].mockRejectedValueOnce(new Error('private wallet detail'))
   await mount()
   expect(document.body.textContent).toContain('Open and unlock your wallet')
   expect(document.body.textContent).not.toMatch(/No incoming payments|private wallet detail|Try again/)
+  expect(reportTelemetryEvent).toHaveBeenCalledWith('payments.wallet_connection_failed', {
+    surface: 'inbox', severity: 'warn', context: { stage: method === 'receiptNetwork' ? 'network' : 'identity', timedOut: false }
+  })
   await act(async () => {
     window.dispatchEvent(new Event('online'))
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))

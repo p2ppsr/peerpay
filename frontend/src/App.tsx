@@ -30,6 +30,7 @@ const App: React.FC = () => {
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
   const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
+  const showEmptyInbox = inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
   const [bulkAccepting, setBulkAccepting] = useState(false)
 
   const totalIncomingAmount = payments.reduce((sum, payment) => {
@@ -96,7 +97,7 @@ const App: React.FC = () => {
             <Box sx={{ display: 'grid', gap: 1.5 }}>
               <Typography component='h2' variant='h6'>Connect your wallet</Typography>
               <Typography role='status' color='text.secondary'>
-                {connectionHint ?? 'Open and unlock your wallet, then connect to send and see incoming payments.'}
+                {connectionHint ?? 'Open and unlock your wallet, then allow PeerPay to identify your wallet for payments.'}
               </Typography>
               <Button variant='contained' sx={{ minHeight: 48 }} onClick={refresh}>Connect wallet</Button>
             </Box>
@@ -153,7 +154,7 @@ const App: React.FC = () => {
           )}
           {returnUnconfirmed && (
             <Alert severity='warning' sx={{ mb: 2, overflowWrap: 'anywhere' }}>
-              <AlertTitle>Check before sending again</AlertTitle>
+              <AlertTitle>Check your return</AlertTitle>
               Your return may have gone through. Check wallet history and ask the sender if it arrived.
               <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
                 aria-label='I checked wallet history for this return'
@@ -177,7 +178,7 @@ const App: React.FC = () => {
               </Box>
             </Alert>
           )}
-          {paymentKey && ((inboxStatus === 'ready' && !liveFailed && !unreadable) || payments.length > 0) && (
+          {paymentKey && (showEmptyInbox || payments.length > 0) && (
             <PaymentList
               payments={payments}
               paymentKey={paymentKey}

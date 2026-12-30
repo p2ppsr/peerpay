@@ -122,7 +122,7 @@ deployment-info.json       Frontend-only LARS/CARS configuration
 package-lock.json          Separate orchestration dependency lockfile
 ```
 
-The frontend `0.1.58` lockfile resolves SDK `4.5.0`, Message Box client `2.10.1`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
+The frontend `0.1.59` lockfile resolves SDK `4.5.0`, Message Box client `2.10.1`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
 
 ## Reuse and contribution
 
