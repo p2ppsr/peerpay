@@ -54,7 +54,7 @@ const RecentlySentList: React.FC<RecentlySentListProps> = ({ payments }) => {
                 <IdentityCard identityKey={payment.recipient} themeMode='dark' />
               </Box>
               <Typography variant='caption' color='text.secondary'>
-                {formatTime(payment.timestamp)} · Recipient credit unconfirmed
+                Submitted · {formatTime(payment.timestamp)} · Ask the recipient if it arrived.
               </Typography>
             </Box>
             <PaymentCost amount={payment.amount} />

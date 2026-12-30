@@ -71,7 +71,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
         void playSfx('receive')
       } else if (attempt?.marker) {
         pendingReturn.clear(attempt.marker)
-        toast.info('Payment accepted. Return submitted. Ask the sender to confirm receipt.')
+        toast.info('Payment accepted. Return submitted. Ask the sender if it arrived.')
         void playSfx('reject')
       }
       reportTelemetryEvent(`payment.${action}_succeeded`, {
@@ -89,7 +89,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
         }
       } else {
         if (attempt?.marker) pendingReturn.clear(attempt.marker)
-        toast.error(error instanceof WalletNetworkError ? error.message : 'Wallet credit unconfirmed. Check wallet history before trying again.')
+        toast.error(error instanceof WalletNetworkError ? error.message : 'Check wallet history to see if this payment was added.')
       }
       reportTelemetryError(`payment.${action}_failed`, error, {
         surface: 'inbox', context: { amountBand: amountBand(payment.token.amount) }

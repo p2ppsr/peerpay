@@ -6,6 +6,7 @@ import { Hash, LockingScript, MerklePath, Transaction, Utils } from '@bsv/sdk'
 import type { IncomingPayment } from '@bsv/message-box-client'
 import App from './App'
 import { WalletNetworkError } from './utils/paymentReview'
+import { toast } from 'react-toastify'
 
 const client = vi.hoisted(() => ({
   listIncomingPaymentsPage: vi.fn(), init: vi.fn(), getIdentityKey: vi.fn(), receiptNetwork: vi.fn(),
@@ -170,6 +171,7 @@ it('keeps an unconfirmed row, blocks a concurrent bulk action, and makes no refu
   await act(async () => rows()[0].querySelector('button')!.click())
   expect(button('Accept All').disabled).toBe(true)
   await act(async () => pending.resolve({ paymentResult: { accepted: false } }))
+  expect(toast.error).toHaveBeenCalledWith('Check wallet history to see if this payment was added.')
   expect(rows()).toHaveLength(2)
   expect(client.sendPayment).not.toHaveBeenCalled()
   expect(client.rejectPayment).not.toHaveBeenCalled()
@@ -180,6 +182,7 @@ it('remembers only confirmed bulk results after reopening, scoped to the same wa
   await act(async () => read.resolve([first, second]))
   client.acceptPayment.mockResolvedValueOnce(accepted).mockRejectedValueOnce(failure)
   await click('Accept All')
+  expect(toast.error).toHaveBeenCalledWith('Check wallet history for 1 payment. It may already be there.')
   expect(rows()).toHaveLength(1)
   expect(client.acceptPayment.mock.calls[0][0]).toBe(first)
   await act(async () => { live(first); live(second) })
@@ -275,6 +278,10 @@ it('explains a return, allows cancellation and never repeats an uncertain return
   await click('Return 4,000')
   expect(client.acceptPayment.mock.calls[0][0]).toBe(original)
   expect(client.sendPayment).toHaveBeenCalledWith({ recipient: original.sender, amount: 4000 })
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('Check before sending again')
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('Your return may have gone through')
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('ask the sender')
+  expect(document.querySelector('[role=alert]')?.textContent).not.toMatch(/unconfirmed|pending|mining/i)
   expect(document.querySelector('[role=alert]')?.textContent).toMatch(/wallet history/i)
   await act(async () => live(original))
   expect(rows()).toHaveLength(0)
@@ -542,6 +549,7 @@ it('keeps 1,999 sats available for acceptance and only returns 1,000 from 2,000 
   await click('Return 1,000')
   expect(client.acceptPayment).toHaveBeenCalledTimes(2)
   expect(client.sendPayment).toHaveBeenCalledWith({ recipient: first.sender, amount: 1000 })
+  expect(toast.info).toHaveBeenCalledWith('Payment accepted. Return submitted. Ask the sender if it arrived.')
   expect(localStorage.getItem('peerpay:return-unconfirmed:v1')).toBeNull()
 })
 

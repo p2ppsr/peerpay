@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Alert, Container, Typography, Box, LinearProgress, Button, CircularProgress, Paper } from '@mui/material'
+import { Alert, AlertTitle, Container, Typography, Box, LinearProgress, Button, CircularProgress, Paper } from '@mui/material'
 import PaymentForm from './components/PaymentForm'
 import PaymentList from './components/PaymentList'
 import RecentlySentList from './components/RecentlySentList'
@@ -70,7 +70,7 @@ const App: React.FC = () => {
     const accepted = results.filter(r => r.ok).length
     const failed = results.length - accepted
     if (accepted) toast.success(`Accepted ${accepted} payment${accepted !== 1 ? 's' : ''}.`)
-    if (failed) toast.error(`${failed} payment${failed !== 1 ? 's' : ''} unconfirmed. Check wallet history before trying again.`)
+    if (failed) toast.error(`Check wallet history for ${failed} ${failed === 1 ? 'payment. It' : 'payments. They'} may already be there.`)
     reportTelemetryEvent('payments.bulk_accept_finished', {
       surface: 'inbox',
       severity: failed ? 'warn' : 'info',
@@ -153,7 +153,8 @@ const App: React.FC = () => {
           )}
           {returnUnconfirmed && (
             <Alert severity='warning' sx={{ mb: 2, overflowWrap: 'anywhere' }}>
-              The return is unconfirmed. Check wallet history and ask the sender before paying again.
+              <AlertTitle>Check before sending again</AlertTitle>
+              Your return may have gone through. Check wallet history and ask the sender if it arrived.
               <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
                 aria-label='I checked wallet history for this return'
                 onClick={() => setReturnUnconfirmed(pendingReturn.clear(returnUnconfirmed))}>

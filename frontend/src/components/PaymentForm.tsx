@@ -5,7 +5,7 @@ import {
   ContactPage as ContactsIcon,
   QrCodeScanner as QrIcon,
   Person as PersonIcon,
-  Schedule as PendingIcon
+  Send as SubmittedIcon
 } from '@mui/icons-material'
 import { toast } from 'react-toastify'
 import { DisplayableIdentity } from '@bsv/sdk'
@@ -141,14 +141,14 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
     return (
       <Box className='payment-form-root'>
         <Alert severity='warning' sx={{ overflowWrap: 'anywhere' }} tabIndex={-1} ref={focusHeading}>
-          <AlertTitle>Payment unconfirmed</AlertTitle>
+          <AlertTitle>Check before sending again</AlertTitle>
           {recipient && (
             <Box sx={{ mb: 1 }}>
               To {recipient.name || abbreviateKey(recipient.identityKey)}
               <PaymentCost amount={amountInSats} />
             </Box>
           )}
-          Check wallet history and ask the recipient before sending again. The payment may have gone through.
+          Your payment may have gone through. Check wallet history and ask the recipient if it arrived.
         </Alert>
         <Button
           variant='outlined' sx={{ minHeight: 44 }}
@@ -181,12 +181,12 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
             overflowWrap: 'anywhere'
           }}
         >
-          <PendingIcon sx={{ fontSize: 40, color: 'primary.main', mb: 1 }} />
+          <SubmittedIcon sx={{ fontSize: 40, color: 'primary.main', mb: 1 }} />
           <Typography variant='h5' component='h2' tabIndex={-1} ref={focusHeading} sx={{ mb: 1 }}>
             Payment submitted
           </Typography>
           <Typography variant='body2' role='status' color='text.secondary' sx={{ mb: 2 }}>
-            The recipient needs to accept this payment. Ask them to confirm it arrived.
+            The recipient can accept it under Incoming Payments. Ask them to confirm it arrived.
           </Typography>
           <Box
             sx={{
@@ -220,7 +220,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
           <Box component='summary' sx={{ cursor: 'pointer', minHeight: 44, py: 1, color: 'primary.main' }}>
             How to check this payment
           </Box>
-          Check wallet history for the final debit. The recipient can accept in PeerPay under Incoming Payments.
+          Check wallet history for the total you spent.
           If you’re unsure, don’t pay again.
         </Box>
         <Button className='send-payment-btn' variant='contained' onClick={handleOkClick}>
