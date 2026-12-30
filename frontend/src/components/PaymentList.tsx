@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import {
-  List, ListItem, Button, Box, Typography, CircularProgress,
+  Alert, List, ListItem, Button, Box, Typography, CircularProgress,
   Dialog, DialogActions, DialogTitle, DialogContent, DialogContentText
 } from '@mui/material'
 import type { IncomingPayment } from '@bsv/message-box-client'
@@ -17,6 +17,8 @@ interface PaymentListProps {
   payments: IncomingPayment[]
   paymentKey: (payment: IncomingPayment) => string
   onUpdatePayments: (payment: IncomingPayment) => void
+  creditReview?: ReadonlyMap<string, 'accept' | 'return' | 'reviewed'>
+  beginCredit: (payment: IncomingPayment, checked: boolean) => string | ((error: unknown, returning: boolean) => void)
   onBusy: (busy: boolean) => void
   onReturnUnconfirmed: (marker: string) => void
   returningDisabled: boolean
@@ -26,8 +28,9 @@ interface PaymentListProps {
 const pendingReturn = pendingReview('return')
 
 const PaymentList: React.FC<PaymentListProps> = ({
-  payments, paymentKey, onUpdatePayments, onBusy, onReturnUnconfirmed, returningDisabled, isBulkAccepting
+  payments, paymentKey, creditReview, beginCredit, onUpdatePayments, onBusy, onReturnUnconfirmed, returningDisabled, isBulkAccepting
 }) => {
+  const [checked, setChecked] = useState<IncomingPayment>()
   const [processing, setProcessing] = useState<{ id: string, action: 'accept' | 'reject' } | null>(null)
   const [selection, setSelection] = useState<{ key: string, amount: number } | null>(null)
   // Relay IDs can be reused. Keep the reviewed output, using its freshest
@@ -46,12 +49,19 @@ const PaymentList: React.FC<PaymentListProps> = ({
   const busy = isBulkAccepting || processing !== null
 
   const processPayment = async (payment: IncomingPayment, action: 'accept' | 'reject') => {
-    if (busy) return
+    if (busy || (creditReview?.has(paymentKey(payment)) && (action !== 'accept' || checked !== payment))) return
+    setChecked(undefined)
     setSelection(null)
     const attempt = action === 'reject' ? pendingReturn.begin() : undefined
     if (attempt && !attempt.marker) {
       if (attempt.pending) onReturnUnconfirmed(attempt.pending)
       else toast.error('Nothing returned. Allow site storage so PeerPay can flag an interrupted return.')
+      return
+    }
+    const onFailure = beginCredit(payment, checked === payment)
+    if (typeof onFailure === 'string') {
+      if (attempt?.marker) pendingReturn.clear(attempt.marker)
+      toast.error(onFailure)
       return
     }
     onBusy(true)
@@ -89,6 +99,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
         }
       } else {
         if (attempt?.marker) pendingReturn.clear(attempt.marker)
+        onFailure(error, action === 'reject')
         toast.error(error instanceof WalletNetworkError ? error.message : 'Check wallet history to see if this payment was added.')
       }
       reportTelemetryError(`payment.${action}_failed`, error, {
@@ -115,6 +126,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
       <List className='list-surface' sx={{ p: 0 }}>
         {payments.map((payment, index) => {
           const key = paymentKey(payment)
+          const uncertain = creditReview?.get(key)
           const processingThis = processing?.id === key && processing.action
           const returnable = canReturn(payment.token.amount)
           return (
@@ -134,33 +146,52 @@ const PaymentList: React.FC<PaymentListProps> = ({
                 }}>
                   <IdentityCard identityKey={payment.sender} themeMode='dark' />
                 </Box>
-                <Box className='amount-inline amount-inline-positive'>
-                  <Typography component='span' variant='subtitle1' className='amount-sign'>+</Typography>
+                <Box className={uncertain ? 'amount-inline' : 'amount-inline amount-inline-positive'}>
+                  {!uncertain && <Typography component='span' variant='subtitle1' className='amount-sign'>+</Typography>}
                   <SatoshiAmount amount={payment.token.amount} />
                 </Box>
               </Box>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', mt: 1.5, gap: 1, justifyContent: 'flex-end' }}>
-                {!returnable && (
+                {uncertain && (
+                  <Alert id={`credit-review-${index}`} severity='warning' sx={{ flex: '1 1 100%', overflowWrap: 'anywhere' }}>
+                    {uncertain === 'return' && 'No return was sent. '}
+                    Check wallet history. If it’s there, you’re done. If you’re unsure, don’t accept it again.
+                  </Alert>
+                )}
+                {!uncertain && !returnable && (
                   <Typography variant='body2' color='text.secondary' sx={{ flex: '1 1 100%' }}>
                     You can accept this payment. Returning it requires at least 2,000 sats.
                   </Typography>
                 )}
-                <Button
-                  aria-describedby={`sender-${index}`}
+                {uncertain && (
+                  <Button variant='outlined' disabled={busy} sx={{ minHeight: 44, width: '100%' }}
+                    aria-describedby={`sender-${index} credit-review-${index}`}
+                    aria-expanded={checked === payment}
+                    onClick={() => setChecked(payment)}>
+                    I don’t see it in my wallet
+                  </Button>
+                )}
+                {uncertain && checked === payment && (
+                  <Typography role='status' variant='body2' sx={{ width: '100%' }}>
+                    History can be delayed. Only accept if you’re sure it wasn’t added.
+                  </Typography>
+                )}
+                {(!uncertain || checked === payment) && <Button
+                  aria-describedby={uncertain ? `sender-${index} credit-review-${index}` : `sender-${index}`}
                   onClick={() => processPayment(payment, 'accept')}
-                  variant='contained' disabled={busy} sx={{ minHeight: 44 }}
+                  variant={uncertain ? 'outlined' : 'contained'} disabled={busy} sx={{ minHeight: 44 }}
                 >
                   {processingThis === 'accept' && <CircularProgress aria-label='Accepting payment' size={16} color='inherit' sx={{ mr: 1 }} />}
-                  Accept
-                </Button>
-                <Button
+                  {uncertain ? 'Accept this payment' : 'Accept'}
+                </Button>}
+                {!uncertain && <Button
                   aria-describedby={`sender-${index}`} aria-haspopup='dialog'
                   onClick={() => setSelection({ key, amount: payment.token.amount })}
                   variant='outlined' disabled={busy || returningDisabled || !returnable} sx={{ minHeight: 44 }}
                 >
                   {processingThis === 'reject' && <CircularProgress aria-label='Returning payment' size={16} color='inherit' sx={{ mr: 1 }} />}
                   Return
-                </Button>
+                </Button>}
               </Box>
             </ListItem>
           )

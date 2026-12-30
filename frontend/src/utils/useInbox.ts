@@ -4,6 +4,7 @@ import { Hash, Transaction, Utils } from '@bsv/sdk'
 import constants from './constants'
 import { peerPayClient } from './peerPayClient'
 import { WalletNetworkError } from './paymentReview'
+import { InvalidPaymentTransactionError } from './paymentTransaction'
 import { playSfx } from './sfx'
 import { reportTelemetryError, reportTelemetryEvent } from './telemetry'
 
@@ -26,6 +27,10 @@ const digest = (parts: unknown[]) => Utils.toHex(Hash.sha256(JSON.stringify(part
 // authorization to accept, acknowledge or send on the user's behalf.
 function completedPayments(identity: string, network: string) {
   const key = 'peerpay:completed:v2:' + digest([network, identity])
+  // Separate keys keep a stale tab from replacing another output's warning.
+  const reviewKey = 'peerpay:credit-review:v1:' + digest([network, identity]) + ':'
+  const versions = new Map<string, string>()
+  const review = new Map<string, 'accept' | 'return' | 'reviewed'>()
   const legacyKey = 'peerpay:completed:v1:' + digest([relay, identity])
   const ids = new WeakMap<IncomingPayment, string>()
   const envelope = (p: IncomingPayment) =>
@@ -63,10 +68,75 @@ function completedPayments(identity: string, network: string) {
     restore(key, recent)
     // Older hashes can match only an exact envelope, never a changed proof.
     restore(legacyKey, legacy)
+    try {
+      const stored = new Map<string, string>()
+      for (let i = 0; i < localStorage.length; i++) {
+        const name = localStorage.key(i)
+        if (!name?.startsWith(reviewKey)) continue
+        const output = name.slice(reviewKey.length)
+        const value = localStorage.getItem(name)
+        if (value && /^[a-f0-9]{64}$/.test(output)) stored.set(output, value)
+      }
+      review.clear()
+      versions.clear()
+      for (const [output, value] of stored) {
+        if (recent.has(output)) continue
+        versions.set(output, value)
+        const state = value.split(':')[0]
+        review.set(output, state === 'return' || state === 'reviewed' ? state : 'accept')
+      }
+    } catch { /* Keep existing warnings if site storage becomes unavailable. */ }
   }
   load()
   return {
-    id,
+    id, review,
+    dismiss(outputs: string[]) {
+      for (const output of outputs) {
+        const name = reviewKey + output
+        const version = versions.get(output)
+        try {
+          if (version && localStorage.getItem(name) === version) {
+            localStorage.setItem(name, 'reviewed:' + version.split(':')[1])
+          }
+        } catch { /* Never drop protection on a failed dismissal. */ }
+      }
+      load()
+    },
+    begin(p: IncomingPayment, checked: boolean) {
+      const output = id(p)
+      const name = reviewKey + output
+      const seen = versions.get(output)
+      load()
+      const previous = versions.get(output)
+      if (recent.has(output) || previous !== seen || (previous && !checked)) {
+        return 'This payment changed. Check wallet history before taking further action.'
+      }
+      try {
+        // A reload can interrupt the wallet before either success or failure.
+        // Record uncertainty first. A marker is never evidence of credit.
+        const nonce = crypto.getRandomValues(new Uint32Array(4)).join('-')
+        const attempt = 'accept:' + nonce
+        if (localStorage.getItem(name) !== (previous ?? null)) return 'Check wallet history before accepting this payment.'
+        localStorage.setItem(name, attempt)
+        if (localStorage.getItem(name) !== attempt) return 'Check wallet history before accepting this payment.'
+        return (error: unknown, returning: boolean) => {
+          try {
+            if (localStorage.getItem(name) === attempt) {
+              if (error instanceof WalletNetworkError || error instanceof InvalidPaymentTransactionError) {
+                if (previous) localStorage.setItem(name, previous)
+                else localStorage.removeItem(name)
+              } else if (returning) {
+                // rejectIncomingPayment failed before the return was initiated.
+                localStorage.setItem(name, 'return:' + nonce)
+              }
+            }
+          } catch { /* Leave the original warning in place. */ }
+          load()
+        }
+      } catch {
+        return 'Nothing started. Allow site storage so PeerPay can remember interrupted payments.'
+      }
+    },
     has(p: IncomingPayment) {
       return recent.has(id(p)) || (legacy.size > 0 && legacy.has(envelope(p)))
     },
@@ -74,7 +144,12 @@ function completedPayments(identity: string, network: string) {
     add(p: IncomingPayment) {
       load()
       recent.add(id(p))
-      try { localStorage.setItem(key, JSON.stringify([...recent].slice(-256))) } catch { /* memory only */ }
+      review.delete(id(p))
+      try {
+        // If saving completion fails the review marker must survive reopening.
+        localStorage.setItem(key, JSON.stringify([...recent].slice(-256)))
+        localStorage.removeItem(reviewKey + id(p))
+      } catch { /* memory only */ }
     }
   }
 }
@@ -96,6 +171,24 @@ export function useInbox() {
   const unlisted = useRef(new Map<string, IncomingPayment>())
   const completed = useRef<ReturnType<typeof completedPayments> | null>(null)
   const refresh = useRef(() => {})
+
+  function dismissCreditReminder(outputs: string[]) {
+    // Never clear protection. The same output can reappear on another relay.
+    completed.current?.dismiss(outputs.filter(output => !current.current.has(output)))
+    setPayments([...current.current.values()])
+  }
+
+  function beginCredit(payment: IncomingPayment, checked = false) {
+    const attempt = completed.current?.begin(payment, checked)
+    if (typeof attempt !== 'function') {
+      setPayments([...current.current.values()])
+      return attempt ?? 'Connect your wallet first.'
+    }
+    return (error: unknown, returning = false) => {
+      attempt(error, returning)
+      setPayments([...current.current.values()])
+    }
+  }
 
   function finish(payment: IncomingPayment) {
     completed.current?.add(payment)
@@ -294,6 +387,7 @@ export function useInbox() {
 
   return {
     payments, paymentKey: completed.current?.id, inboxStatus, liveFailed, unreadable,
+    creditReview: completed.current?.review, beginCredit, dismissCreditReminder,
     connectionHint: offline ? 'You may be offline. Check your internet connection, then connect your wallet.' : connectionHint,
     refresh: () => refresh.current(), finish
   }

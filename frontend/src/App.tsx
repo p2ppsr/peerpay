@@ -8,7 +8,7 @@ import './App.scss'
 import { toast } from 'react-toastify'
 
 import constants from './utils/constants'
-import { pendingReview } from './utils/paymentReview'
+import { pendingReview, WalletNetworkError } from './utils/paymentReview'
 import { useInbox } from './utils/useInbox'
 import SatoshiAmount from './components/SatoshiAmount'
 import { acceptIncomingPayment } from './utils/paymentCompatibility'
@@ -25,15 +25,19 @@ export interface SentPayment {
 const pendingReturn = pendingReview('return')
 
 const App: React.FC = () => {
-  const { payments, paymentKey, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
+  const { payments, paymentKey, creditReview, beginCredit, dismissCreditReminder, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
   const walletReady = inboxStatus !== 'connecting' && inboxStatus !== 'disconnected'
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
   const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
-  const showEmptyInbox = inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
+  const ready = payments.filter(p => paymentKey && !creditReview?.has(paymentKey(p)))
+  const listed = new Set(paymentKey ? payments.map(paymentKey) : [])
+  const reminders = [...(creditReview ?? [])].flatMap(([key, state]) =>
+    !listed.has(key) && state !== 'reviewed' ? [key] : [])
+  const showEmptyInbox = !reminders.length && inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
   const [bulkAccepting, setBulkAccepting] = useState(false)
 
-  const totalIncomingAmount = payments.reduce((sum, payment) => {
+  const totalIncomingAmount = ready.reduce((sum, payment) => {
     const amount = Number(payment.token.amount)
     return sum + (Number.isFinite(amount) ? amount : 0)
   }, 0)
@@ -51,19 +55,29 @@ const App: React.FC = () => {
     refresh()
   }
   const handleAcceptAll = async () => {
-    if (!payments.length || rowBusy || bulkAccepting) return
+    if (!ready.length || rowBusy || bulkAccepting) return
     setBulkAccepting(true)
     reportTelemetryEvent('payments.bulk_accept_started', {
       surface: 'inbox',
-      context: { paymentCount: payments.length }
+      context: { paymentCount: ready.length }
     })
     const results: Array<{ ok: boolean }> = []
-    for (const p of payments) {
+    for (const p of ready) {
+      const onFailure = beginCredit(p)
+      if (typeof onFailure === 'string') {
+        toast.error(onFailure)
+        break
+      }
       try {
         await acceptIncomingPayment(p)
         finish(p)
         results.push({ ok: true })
       } catch (e) {
+        onFailure(e)
+        if (e instanceof WalletNetworkError) {
+          toast.error(e.message)
+          break
+        }
         reportTelemetryError('payment.accept_failed', e, { surface: 'inbox', tags: ['mode:bulk'] })
         results.push({ ok: false })
       }
@@ -117,7 +131,16 @@ const App: React.FC = () => {
           <Typography id='incoming-payments' tabIndex={-1} variant='h6' component='h2' className='peerpay-section-title'>
             Incoming Payments
           </Typography>
-          {payments.length > 1 && (
+          {reminders.length > 0 && inboxStatus === 'ready' && (
+            <Alert severity='warning' sx={{ mb: 2 }}>
+              An earlier payment may already be in your wallet. Check wallet history before taking further action.
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
+                onClick={() => dismissCreditReminder(reminders)}>
+                Dismiss reminder
+              </Button>
+            </Alert>
+          )}
+          {ready.length > 1 && (
             <Box
               sx={{
                 display: 'flex',
@@ -130,7 +153,7 @@ const App: React.FC = () => {
             >
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
                 <Typography variant='body2' color='text.secondary' component='span'>
-                  {payments.length} payment{payments.length !== 1 ? 's' : ''} • Total
+                  {ready.length} payment{ready.length !== 1 ? 's' : ''} • Total
                 </Typography>
                 <Box className='amount-inline amount-inline-total'>
                   <SatoshiAmount amount={totalIncomingAmount} />
@@ -148,7 +171,7 @@ const App: React.FC = () => {
                     <CircularProgress aria-hidden size={16} color='inherit' sx={{ mr: 1 }} />
                     Accepting...
                   </>
-                ) : `Accept All (${payments.length})`}
+                ) : `Accept All (${ready.length})`}
               </Button>
             </Box>
           )}
@@ -183,6 +206,8 @@ const App: React.FC = () => {
               payments={payments}
               paymentKey={paymentKey}
               onUpdatePayments={finish}
+              creditReview={creditReview}
+              beginCredit={beginCredit}
               onBusy={setRowBusy}
               onReturnUnconfirmed={setReturnUnconfirmed}
               returningDisabled={!!returnUnconfirmed}
