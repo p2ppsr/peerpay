@@ -45,6 +45,9 @@ async function checkWalletForPayment(reviewed?: string) {
     if (publicKey.toLowerCase() !== connected.toLowerCase()) {
       throw new WalletNetworkError('Wallet profile changed. Reload PeerPay to use the current profile.')
     }
+    // Identity reads also yield. A network switch during that request must
+    // stop before the next wallet operation.
+    await checkWalletNetwork()
     return publicKey
   } catch (error) {
     if (error instanceof WalletNetworkError) throw error
@@ -53,18 +56,76 @@ async function checkWalletForPayment(reviewed?: string) {
 }
 
 // Keep the exact SDK object and its fresh authenticated lookup on acceptance.
+type ReceiveReview = { identity: string; started: boolean; failure?: Error }
+let receiving: ReceiveReview | undefined
+let receiveBusy = false
+
+async function verifyReceive(review: ReceiveReview) {
+  if (review.failure) throw review.failure
+  try {
+    await checkWalletForPayment(review.identity)
+  } catch (error) {
+    review.failure = review.started
+      ? new Error('Check the original wallet for this payment. It may already be received.')
+      : error instanceof Error ? error : new WalletNetworkError('Couldn’t verify your wallet profile.')
+    throw review.failure
+  }
+}
+
+const receivingWallet = new Proxy(wallet, {
+  get(target, name) {
+    if (name === 'internalizeAction') return async (...args: Parameters<WalletInterface['internalizeAction']>) => {
+      const review = receiving
+      if (!review) throw new Error('Review this payment again before accepting it.')
+      await verifyReceive(review)
+      review.started = true
+      const result = await target.internalizeAction(...args)
+      await verifyReceive(review)
+      return result
+    }
+    return Reflect.get(target, name)
+  }
+})
+
 class AppPeerPayClient extends CompatiblePeerPayClient {
   override readonly receiptNetwork = checkWalletNetwork
 
   override async acceptPayment(payment: IncomingPayment) {
-    await checkWalletForPayment()
-    return super.acceptPayment(payment)
+    // The SDK keeps the original object's relay binding on this instance.
+    // Serialize receives so separate payment approvals cannot share context.
+    if (receiveBusy) throw new Error('A payment is already being checked. Wait for its result.')
+    receiveBusy = true
+    let review: ReceiveReview | undefined
+    try {
+      review = { identity: await checkWalletForPayment(), started: false }
+      receiving = review
+      const result = await super.acceptPayment(payment)
+      await verifyReceive(review)
+      return result
+    } catch (error) {
+      // The SDK translates wallet errors and catches acknowledgment errors.
+      // Preserve the first identity failure and any uncertain wallet write.
+      throw review?.failure ?? error
+    } finally {
+      receiving = undefined
+      receiveBusy = false
+    }
+  }
+
+  override async acknowledgeInboxMessage(...args: Parameters<CompatiblePeerPayClient['acknowledgeInboxMessage']>) {
+    if (receiving) { await verifyReceive(receiving); receiving.started = true }
+    return super.acknowledgeInboxMessage(...args)
+  }
+
+  override async acknowledgeMessage(...args: Parameters<CompatiblePeerPayClient['acknowledgeMessage']>) {
+    if (receiving) { await verifyReceive(receiving); receiving.started = true }
+    return super.acknowledgeMessage(...args)
   }
 }
 
 export const peerPayClient = new AppPeerPayClient({
   messageBoxHost: constants.messageboxURL, networkPreset: constants.networkPreset,
-  walletClient: wallet, enableLogging: false
+  walletClient: receivingWallet, enableLogging: false
 })
 
 // Discovery, key derivation and hosted fee preparation all yield before
