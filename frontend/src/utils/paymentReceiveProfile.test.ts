@@ -122,6 +122,7 @@ it('serializes received payments and releases the approval after its result', as
   const results = await Promise.all([f.run('accept'),f.run('accept')])
   expect(results.filter(result => result === undefined)).toHaveLength(1)
   expect(results.find(result => result instanceof Error)).toMatchObject({message:expect.stringMatching(/already being checked/)})
+  expect(results.find(result => result instanceof Error)).toBeInstanceOf(f.WalletNetworkError)
   expect(f.credits).toEqual([first.toString()])
   expect(f.acknowledgments).toEqual([first.toString()])
   expect(await f.run('accept')).toBeUndefined()

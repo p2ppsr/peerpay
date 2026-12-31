@@ -146,7 +146,7 @@ class AppPeerPayClient extends CompatiblePeerPayClient {
   override async acceptPayment(payment: IncomingPayment) {
     // The SDK keeps the original object's relay binding on this instance.
     // Serialize receives so separate payment approvals cannot share context.
-    if (receiveBusy || operationBusy) throw new Error('A payment is already being checked. Wait for its result.')
+    if (receiveBusy || operationBusy) throw new WalletNetworkError('A payment is already being checked. Wait for its result, then try again.')
     receiveBusy = true
     operationBusy = true
     let review: ReceiveReview | undefined
@@ -192,7 +192,7 @@ async function withReviewedWallet(
   reviewed: string,
   submit: (sender: CompatiblePeerPayClient, funding: WalletInterface) => Promise<void>
 ) {
-  if (operationBusy) throw new Error('A payment is already being checked. Wait for its result.')
+  if (operationBusy) throw new WalletNetworkError('A payment is already being checked. Wait for its result, then try again.')
   operationBusy = true
   let requested = false
   let blocked: WalletNetworkError | undefined
