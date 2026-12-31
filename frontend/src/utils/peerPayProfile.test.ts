@@ -1,0 +1,122 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { LockingScript, Transaction, UnlockingScript, WalletClient } from '@bsv/sdk'
+import { MessageBoxClient } from '@bsv/message-box-client'
+
+const first = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+const second = '03' + first.slice(2)
+const payment = { recipient: second, amount: 5000 }
+const hosted = 'https://peerpay.metanet.app'
+const local = 'http://localhost:5173'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.resetModules()
+})
+
+// Exercise real BRC-29 and Go fee derivation. Both profiles, the unfunded
+// proposal and relay are fixtures. Never contact a real wallet or service.
+async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'proposal' | 'sign' | 'network' | 'never') {
+  const location = new URL(url)
+  vi.stubGlobal('location', location)
+  vi.stubGlobal('origin', location.origin)
+  vi.stubGlobal('window', { location })
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected remote request')))
+  let identity = first
+  let testnet = false
+  let derived = 0
+  const switchAt = (point: string) => { if (point === change) identity = second }
+  vi.spyOn(WalletClient.prototype, 'getNetwork').mockImplementation(async () => ({ network: testnet ? 'testnet' : 'mainnet' }))
+  vi.spyOn(WalletClient.prototype, 'createHmac').mockResolvedValue({ hmac: Array(32).fill(4) })
+  vi.spyOn(WalletClient.prototype, 'getPublicKey').mockImplementation(async args => {
+    if (args.identityKey) return { publicKey: identity }
+    switchAt(++derived === 1 ? 'derive' : 'fee')
+    if (change === 'network') testnet = true
+    return { publicKey: first }
+  })
+  vi.spyOn(MessageBoxClient.prototype, 'resolveHostForRecipient').mockImplementation(async () => {
+    switchAt('route')
+    return 'https://relay.invalid'
+  })
+  let template: Transaction
+  const proposals: string[] = []
+  vi.spyOn(WalletClient.prototype, 'createAction').mockImplementation(async args => {
+    proposals.push(identity)
+    const source = new Transaction()
+    source.addOutput({ satoshis: 5001, lockingScript: LockingScript.fromHex('51') })
+    template = new Transaction()
+    template.addInput({
+      sourceTransaction: source, sourceOutputIndex: 0, unlockingScript: UnlockingScript.fromHex('51')
+    })
+    for (const output of args.outputs ?? []) {
+      template.addOutput({ satoshis: output.satoshis, lockingScript: LockingScript.fromHex(output.lockingScript) })
+    }
+    switchAt('proposal')
+    return { signableTransaction: { reference: 'AQ==', tx: template.toAtomicBEEF() } }
+  })
+  const sign = vi.spyOn(WalletClient.prototype, 'signAction').mockImplementation(async () => {
+    switchAt('sign')
+    return { txid: template.id('hex'), tx: template.toAtomicBEEF() }
+  })
+  const abort = vi.spyOn(WalletClient.prototype, 'abortAction').mockResolvedValue({ aborted: true })
+  const live = vi.spyOn(MessageBoxClient.prototype, 'sendLiveMessage').mockRejectedValue(new Error('lost response'))
+  const http = vi.spyOn(MessageBoxClient.prototype, 'sendMessage').mockRejectedValue(new Error('lost response'))
+  const { peerPayClient, sendPayment, sendReturn } = await import('./peerPayClient')
+  const { creationRefusal } = await import('./paymentReview')
+  expect(await peerPayClient.getIdentityKey()).toBe(first)
+  const run = async (kind: 'send' | 'return') => {
+    try {
+      await (kind === 'send' ? sendPayment(payment) : sendReturn(payment))
+    } catch (error) {
+      return { error, refusal: creationRefusal(error) }
+    }
+    throw new Error('Unexpected payment')
+  }
+  return { sign, abort, live, http, proposals, run }
+}
+
+it.each([
+  [local, 'send', 'route'], [local, 'send', 'derive'], [local, 'return', 'derive'],
+  [hosted, 'send', 'derive'], [hosted, 'send', 'fee'], [hosted, 'return', 'derive'],
+  [local, 'send', 'network'], [local, 'return', 'network']
+] as const)('stops %s %s before funding after a change during %s', async (url, kind, change) => {
+  const { run, proposals, sign, live, http } = await fixture(url, change)
+  const { refusal } = await run(kind)
+  expect(proposals).toEqual([])
+  expect(sign).not.toHaveBeenCalled()
+  expect(live).not.toHaveBeenCalled()
+  expect(http).not.toHaveBeenCalled()
+  expect(refusal).toMatch(change === 'network' ? /mainnet/i : /profile/i)
+})
+
+it.each(['send', 'return'] as const)('does not sign or abort a %s proposal in a different profile', async kind => {
+  const { run, proposals, sign, abort, live, http } = await fixture(local, 'proposal')
+  const { refusal } = await run(kind)
+  expect(proposals).toEqual([first])
+  expect(sign).not.toHaveBeenCalled()
+  expect(abort).not.toHaveBeenCalled()
+  expect(live).not.toHaveBeenCalled()
+  expect(http).not.toHaveBeenCalled()
+  expect(refusal).toBeUndefined()
+})
+
+it.each(['send', 'return'] as const)('keeps %s under review if the profile changes after signing', async kind => {
+  const { run, proposals, sign, live, http } = await fixture(local, 'sign')
+  const { refusal } = await run(kind)
+  expect(proposals).toEqual([first])
+  expect(sign).toHaveBeenCalledOnce()
+  expect(live).not.toHaveBeenCalled()
+  expect(http).not.toHaveBeenCalled()
+  expect(refusal).toBeUndefined()
+})
+
+it.each(['send', 'return'] as const)('still delivers one %s from the reviewed profile', async kind => {
+  const { run, proposals, sign, live, http } = await fixture(local, 'never')
+  const { error, refusal } = await run(kind)
+  expect(error).toMatchObject({ message: 'lost response' })
+  expect(proposals).toEqual([first])
+  expect(sign).toHaveBeenCalledOnce()
+  expect(live).toHaveBeenCalledTimes(kind === 'send' ? 1 : 0)
+  expect(http).toHaveBeenCalledTimes(kind === 'return' ? 1 : 0)
+  expect(refusal).toBeUndefined()
+})

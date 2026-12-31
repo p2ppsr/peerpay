@@ -145,6 +145,11 @@ body {
   width: 100% !important;
 }
 
+.search-shell .MuiAutocomplete-endAdornment .MuiIconButton-root {
+  width: 44px;
+  height: 44px;
+}
+
 .search-shell .MuiFilledInput-root {
   border-radius: 14px !important;
   border: 1px solid rgba(168, 205, 242, 0.26);
@@ -235,6 +240,10 @@ body {
   color: #7ff0d6;
 }
 
+.peerpay-panel [role='alert'] {
+  scroll-margin-block: 12px;
+}
+
 .peerpay-app :is(button, summary):focus-visible {
   outline: 3px solid var(--peerpay-accent);
   outline-offset: 3px;
@@ -246,6 +255,7 @@ body {
 }
 
 .peerpay-toast {
+  padding-inline-end: 44px !important;
   border-radius: 16px !important;
   border: 1px solid rgba(168, 205, 242, 0.24) !important;
   background: linear-gradient(170deg, rgba(15, 30, 47, 0.95), rgba(9, 20, 34, 0.96)) !important;
@@ -262,6 +272,12 @@ body {
 }
 
 .peerpay-toast .Toastify__close-button {
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
   color: rgba(223, 239, 255, 0.82);
   opacity: 1;
 }
@@ -331,12 +347,17 @@ body {
   flex-shrink: 1;
   overflow-wrap: anywhere;
 
-  .MuiTypography-body2 { min-width: 0; }
+  // Keep the short key together and wrap its control only when necessary.
+  > .MuiBox-root { flex-wrap: wrap; }
+  .MuiTypography-body2 { min-width: 0; white-space: nowrap; }
 
+  // The copy control has to be reachable without a mouse hover.
   .MuiIconButton-root {
+    visibility: visible;
+    opacity: 1;
     min-width: 44px;
     min-height: 44px;
-    margin-inline-end: 0;
+    margin-inline: 0;
   }
 }
 

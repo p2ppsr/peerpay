@@ -154,12 +154,6 @@ function completedPayments(identity: string, network: string) {
   }
 }
 
-function sameNotice(a: IncomingPayment, b: IncomingPayment) {
-  return a.messageId === b.messageId &&
-    a.token.transaction.length === b.token.transaction.length &&
-    a.token.transaction.every((byte, i) => byte === b.token.transaction[i])
-}
-
 export function useInbox() {
   const [payments, setPayments] = useState<IncomingPayment[]>([])
   const [inboxStatus, setInboxStatus] = useState<'connecting' | 'disconnected' | 'loading' | 'ready' | 'failed'>('connecting')
@@ -204,6 +198,11 @@ export function useInbox() {
   useEffect(() => {
     let active = true
     let request = 0
+    // A completed paginated read can supersede a pending push only if
+    // that push predates the read. Keep replacements received mid-read
+    // protected even if the new output is accepted before the last page.
+    const pushedDeliveries = new Set<string>()
+    const pushedOutputs = new Set<string>()
     let reading = false
     let subscribed = false
     let connecting = false
@@ -214,12 +213,27 @@ export function useInbox() {
     // Retain the exact SDK objects, including the client's relay binding.
     function live(payment: IncomingPayment) {
       const markers = completed.current
-      if (!active || !markers || markers.has(payment)) return
+      if (!active || !markers) return
       const key = markers.id(payment)
+      if (reading) {
+        pushedDeliveries.add(payment.messageId)
+        pushedOutputs.add(key)
+      }
+      for (const [previousKey, previous] of current.current) {
+        if (previousKey !== key && previous.messageId === payment.messageId) {
+          current.current.delete(previousKey)
+          unlisted.current.delete(previousKey)
+        }
+      }
+      if (markers.has(payment)) {
+        current.current.delete(key)
+        unlisted.current.delete(key)
+        setPayments([...current.current.values()])
+        return
+      }
       // A new proof can make an uncredited output usable. Keep the newest
       // authenticated object, including its binding for the SDK's fresh read.
       const update = current.current.get(key)
-      if (update && sameNotice(update, payment)) return
       unlisted.current.set(key, payment)
       current.current.set(key, payment)
       setPayments([...current.current.values()])
@@ -258,6 +272,8 @@ export function useInbox() {
 
     async function read(background = false) {
       const n = ++request
+      pushedDeliveries.clear()
+      pushedOutputs.clear()
       controller?.abort()
       controller = new AbortController()
       const { signal } = controller
@@ -312,18 +328,23 @@ export function useInbox() {
           if (!page.hasMore) break
           offset = page.nextOffset
         }
-        completed.current.load()
+        const markers = completed.current
+        markers.load()
         const next = new Map<string, IncomingPayment>()
-        // The relay lists oldest first. Keep one row per output with the
-        // latest proof. A late read must not displace a newer live notice.
-        for (const payment of list) {
-          const key = completed.current.id(payment)
-          const pending = unlisted.current.get(key)
-          if (pending && sameNotice(pending, payment)) unlisted.current.delete(key)
-          if (!completed.current.has(payment)) next.set(key, payment)
+        // A refreshed proof can use a different delivery ID. A reused ID
+        // can name a different output. An unrelated push may still be absent.
+        const listed = list.filter(payment =>
+          !pushedDeliveries.has(payment.messageId) && !pushedOutputs.has(markers.id(payment))
+        )
+        const deliveries = new Set(listed.map(payment => payment.messageId))
+        for (const payment of listed) {
+          const key = markers.id(payment)
+          unlisted.current.delete(key)
+          if (!markers.has(payment)) next.set(key, payment)
         }
         for (const [key, payment] of unlisted.current) {
-          if (!completed.current.has(payment)) next.set(key, payment)
+          if (deliveries.has(payment.messageId) || markers.has(payment)) unlisted.current.delete(key)
+          else next.set(key, payment)
         }
         clearTimeout(timeout)
         reading = false

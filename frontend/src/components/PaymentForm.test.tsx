@@ -221,7 +221,7 @@ it('keeps an unsent draft separate from an interrupted payment in another tab', 
   // A different tab replaced this warning before the user finished checking.
   review.clear(old!)
   const newer = review.begin().marker
-  button('I checked wallet history')!.focus()
+  await act(async () => button('I checked wallet history')!.focus())
   await act(async () => button('I checked wallet history')!.click())
   expect(review.read()).toBe(newer)
   expect(document.activeElement).toBe(document.querySelector('[role=alert]'))
