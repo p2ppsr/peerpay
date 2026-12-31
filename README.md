@@ -124,6 +124,21 @@ package-lock.json          Separate orchestration dependency lockfile
 
 The frontend `0.1.59` lockfile resolves SDK `4.5.0`, Message Box client `2.10.1`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
 
+### Payment profile affinity candidate
+
+Consequential sends, accepts and returns now require the optional provider-negotiated
+`WalletClient.bindSession` extension. The original relay client and authenticated
+envelope bindings are retained, while wallet actions and relay authentication use
+the same scoped profile. Ordinary identity and inbox reads remain available to
+legacy wallets. An unsupported provider gives a reconnect-and-review instruction
+before a payment is requested. Never retry a scoped failure through an unbound
+wallet, and retain original-payment review after any action may have taken effect.
+
+The session extension is an upstream SDK candidate. Publish it and integrate that
+SDK version and supporting wallet providers before deploying this frontend. The
+current published SDK `4.5.0` does not implement the extension. Local provider fixtures
+and provisional SDK tests do not establish production interoperability by themselves.
+
 ## Reuse and contribution
 
 Start with the [builder lab](docs/builder-lab.md): run offline transaction-format exercises, trace one payment, then adapt a small integration with explicit wallet and Message Box dependencies. Components in this app import a shared client; they are not independently packaged widgets. The [architecture guide](docs/architecture.md) documents their real props and coupling.

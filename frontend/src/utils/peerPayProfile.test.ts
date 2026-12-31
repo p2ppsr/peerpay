@@ -133,3 +133,14 @@ it.each(['send', 'return'] as const)('still delivers one %s from the reviewed pr
   expect(http).toHaveBeenCalledTimes(kind === 'return' ? 1 : 0)
   expect(refusal).toBeUndefined()
 })
+
+it.each(['send', 'return'] as const)('explains an unsupported %s session before any payment request', async kind => {
+  const { run, proposals, sign, live, http } = await fixture(local, 'never')
+  restoreSession?.()
+  const { refusal } = await run(kind)
+  expect(refusal).toMatch(/updated wallet.*reconnect.*review/i)
+  expect(proposals).toEqual([])
+  expect(sign).not.toHaveBeenCalled()
+  expect(live).not.toHaveBeenCalled()
+  expect(http).not.toHaveBeenCalled()
+})
