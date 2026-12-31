@@ -20,7 +20,9 @@ async function fixture(change: string, live = false) {
   let creditedOnce = false
   let derived = false, finalRead = false, postCreditReads = 0
   let identity = first.toString(), network: 'mainnet' | 'testnet' = 'mainnet', armed = false
-  restoreSession = installWalletSession(() => ({ identityKey: identity, network })).restore
+  let generation = 0
+  const session = installWalletSession(() => ({ identityKey: identity, network, generation }))
+  restoreSession = session.restore
   const credits: string[] = [], acknowledgments: string[] = []
   vi.spyOn(WalletClient.prototype, 'getNetwork').mockImplementation(async () => {
     if (finalRead) { identity = second; finalRead = false }
@@ -44,6 +46,8 @@ async function fixture(change: string, live = false) {
   vi.spyOn(WalletClient.prototype, 'internalizeAction').mockImplementation(async () => {
     credits.push(identity)
     creditedOnce = true
+    if (change === 'expiry credit' || change === 'expiry credit profile') generation++
+    if (change === 'expiry credit profile') identity = second
     if (change === 'credit' || change === 'lost credit') identity = second
     if (change === 'lost credit') throw new Error('Lost credit response')
     return { accepted: true }
@@ -57,6 +61,7 @@ async function fixture(change: string, live = false) {
     await this.walletClient.getPublicKey({ identityKey: true })
     acknowledgments.push(identity)
     if (change === 'ack') identity = second
+    if (change === 'expiry ack') generation++
     return 'ok'
   }
   vi.spyOn(MessageBoxClient.prototype as unknown as Relay, 'acknowledgeInboxMessage').mockImplementation(ack)
@@ -79,7 +84,7 @@ async function fixture(change: string, live = false) {
     try { await (kind === 'accept' ? acceptIncomingPayment(payment) : rejectIncomingPayment(payment, credited)) }
     catch (error) { return error }
   }
-  return { run, credits, acknowledgments, credited, create, WalletNetworkError }
+  return { run, credits, acknowledgments, credited, create, WalletNetworkError, bind: session.bind }
 }
 it.each(['lookup','derive','network','identity network','final network'])('stops before credit after %s', async point => {
   const f = await fixture(point)
@@ -127,4 +132,21 @@ it('serializes received payments and releases the approval after its result', as
   expect(f.acknowledgments).toEqual([first.toString()])
   expect(await f.run('accept')).toBeUndefined()
   expect(f.credits).toHaveLength(2)
+})
+
+it.each(['expiry credit','expiry ack'])('retains a known credit after %s without repeating it', async change => {
+  const f = await fixture(change)
+  expect(await f.run('accept')).toBeUndefined()
+  expect(f.credits).toEqual([first.toString()])
+  expect(f.acknowledgments).toEqual([first.toString()])
+  expect(f.bind).toHaveBeenCalledTimes(2)
+  expect(f.create).not.toHaveBeenCalled()
+})
+
+it('never recredits or acknowledges another profile when expiry coincides with a profile switch', async () => {
+  const f = await fixture('expiry credit profile')
+  expect(await f.run('accept')).toBeInstanceOf(Error)
+  expect(f.credits).toEqual([first.toString()])
+  expect(f.acknowledgments).toEqual([])
+  expect(f.create).not.toHaveBeenCalled()
 })

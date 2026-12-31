@@ -134,6 +134,11 @@ legacy wallets. An unsupported provider gives a reconnect-and-review instruction
 before a payment is requested. Never retry a scoped failure through an unbound
 wallet, and retain original-payment review after any action may have taken effect.
 
+If the session expires while a successful credit or acknowledgement is returning,
+PeerPay binds the same reviewed profile once to verify and finish acknowledgement.
+It never repeats the wallet import or creates a return during that refresh. A
+different profile cannot use the original payment's refresh.
+
 The session extension is an upstream SDK candidate. Publish it and integrate that
 SDK version and supporting wallet providers before deploying this frontend. The
 current published SDK `4.5.0` does not implement the extension. Local provider fixtures

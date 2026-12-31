@@ -9,6 +9,7 @@ import { SendUnavailable, WalletNetworkError } from './paymentReview'
 const wallet = withPortableCreateActionResults(new WalletClient())
 let operationWallet: WalletInterface | undefined
 let operationBusy = false
+class WalletSessionUnavailable extends WalletNetworkError {}
 
 // Keep the relay instance and its envelope bindings while its authentication
 // uses the same provider-scoped profile as the payment being reviewed.
@@ -60,7 +61,7 @@ async function checkWalletNetwork(current: WalletInterface = connectedWallet) {
   } catch (error) {
     if (error instanceof WalletNetworkError) throw error
     if (error != null && typeof error === 'object' && Reflect.get(error, 'code') === 'WALLET_SESSION_CHANGED') {
-      throw new WalletNetworkError(staging
+      throw new WalletSessionUnavailable(staging
         ? 'Wallet profile or network changed. Reconnect to your Terra test wallet and review this payment again.'
         : 'Wallet profile or network changed. Reconnect to your mainnet wallet and review this payment again.')
     }
@@ -89,7 +90,7 @@ async function checkWalletForPayment(reviewed?: string) {
 }
 
 // Keep the exact SDK object and its fresh authenticated lookup on acceptance.
-type ReceiveReview = { identity: string; started: boolean; failure?: Error }
+type ReceiveReview = { identity: string; started: boolean; credited?: boolean; renewed?: boolean; failure?: Error }
 let receiving: ReceiveReview | undefined
 let receiveBusy = false
 
@@ -98,6 +99,17 @@ async function verifyReceive(review: ReceiveReview) {
   try {
     await checkWalletForPayment(review.identity)
   } catch (error) {
+    // Keep a confirmed import known if its session expired during the reply.
+    // Rebinding the original profile permits verification and acknowledgement.
+    // It never permits another import or an outgoing wallet action.
+    if (review.credited && !review.renewed && error instanceof WalletSessionUnavailable) {
+      review.renewed = true
+      try {
+        operationWallet = await bindReviewedWallet(review.identity)
+        await checkWalletForPayment(review.identity)
+        return
+      } catch { /* Preserve the original payment's recovery state. */ }
+    }
     review.failure = review.started
       ? new Error('Check the original wallet for this payment. It may already be received.')
       : error instanceof Error ? error : new WalletNetworkError('Couldn’t verify your wallet profile.')
@@ -111,6 +123,7 @@ const receivingWallet = new Proxy(connectedWallet, {
       const review = receiving
       if (!review) throw new Error('Review this payment again before accepting it.')
       await verifyReceive(review)
+      if (review.credited) throw new Error('This payment is already received. Check the original wallet before another action.')
       review.started = true
       let result
       try { result = await target.internalizeAction(...args) }
@@ -121,6 +134,7 @@ const receivingWallet = new Proxy(connectedWallet, {
         }
         throw error
       }
+      if (result?.accepted === true) review.credited = true
       await verifyReceive(review)
       return result
     }
