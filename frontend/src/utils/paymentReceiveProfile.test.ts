@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { P2PKH, PrivateKey, Transaction, WalletClient } from '@bsv/sdk'
 import { MessageBoxClient } from '@bsv/message-box-client'
+import { installWalletSession } from './walletSession.fixture'
 const first = PrivateKey.fromRandom().toPublicKey()
 const second = PrivateKey.fromRandom().toPublicKey().toString()
 const sender = PrivateKey.fromRandom().toPublicKey().toString()
@@ -10,22 +11,32 @@ const host = 'https://relay.invalid'
 const notice = () => ({ messageId: 'receipt', sender, created_at: '', updated_at: '', body: {
   amount: 5000, transaction: tx.toAtomicBEEF(), customInstructions: { derivationPrefix: 'AQ==', derivationSuffix: 'Ag==' }
 } })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.resetModules() })
+let restoreSession: (() => void) | undefined
+afterEach(() => { restoreSession?.(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.resetModules() })
 async function fixture(change: string, live = false) {
   const location = new URL('https://local.invalid')
   vi.stubGlobal('window', { location }); vi.stubGlobal('location', location); vi.stubGlobal('origin', location.origin)
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected service request')))
   let creditedOnce = false
+  let derived = false, finalRead = false, postCreditReads = 0
   let identity = first.toString(), network: 'mainnet' | 'testnet' = 'mainnet', armed = false
+  restoreSession = installWalletSession(() => ({ identityKey: identity, network })).restore
   const credits: string[] = [], acknowledgments: string[] = []
-  vi.spyOn(WalletClient.prototype, 'getNetwork').mockImplementation(async () => ({ network }))
+  vi.spyOn(WalletClient.prototype, 'getNetwork').mockImplementation(async () => {
+    if (finalRead) { identity = second; finalRead = false }
+    return { network }
+  })
   vi.spyOn(WalletClient.prototype, 'getPublicKey').mockImplementation(async args => {
     if (args.identityKey) {
       const publicKey = change === 'transient after credit' && creditedOnce ? second : identity
       if (change === 'transient after credit' && creditedOnce) identity = first.toString()
       if (armed && change === 'identity network') network = 'testnet'
+      if (creditedOnce) postCreditReads++
+      if (armed && ((change === 'final network' && derived) ||
+        (change === 'ack final network' && postCreditReads === 2))) finalRead = true
       return { publicKey }
     }
+    derived = true
     if (armed && change === 'derive') identity = second
     if (armed && change === 'network') network = 'testnet'
     return { publicKey: first.toString() }
@@ -42,7 +53,12 @@ async function fixture(change: string, live = false) {
     if (armed && change === 'lookup') identity = second
     return { host: options.host ?? host, messages: [notice()], offset: 0, nextOffset: 1, hasMore: false }
   })
-  const ack = async () => { acknowledgments.push(identity); if (change === 'ack') identity = second; return 'ok' }
+  const ack = async function (this: { walletClient: WalletClient }) {
+    await this.walletClient.getPublicKey({ identityKey: true })
+    acknowledgments.push(identity)
+    if (change === 'ack') identity = second
+    return 'ok'
+  }
   vi.spyOn(MessageBoxClient.prototype as unknown as Relay, 'acknowledgeInboxMessage').mockImplementation(ack)
   vi.spyOn(MessageBoxClient.prototype, 'acknowledgeMessage').mockImplementation(ack)
   vi.spyOn(MessageBoxClient.prototype, 'listenForLiveMessages').mockImplementation(async ({ onMessage }) => onMessage(notice()))
@@ -65,12 +81,12 @@ async function fixture(change: string, live = false) {
   }
   return { run, credits, acknowledgments, credited, create, WalletNetworkError }
 }
-it.each(['lookup','derive','network','identity network'])('stops before credit after %s', async point => {
+it.each(['lookup','derive','network','identity network','final network'])('stops before credit after %s', async point => {
   const f = await fixture(point)
   expect(await f.run('accept')).toBeInstanceOf(f.WalletNetworkError)
   expect(f.credits).toEqual([]); expect(f.acknowledgments).toEqual([])
 })
-it.each(['lookup','derive','network','identity network'])('stops return credit after %s', async point => {
+it.each(['lookup','derive','network','identity network','final network'])('stops return credit after %s', async point => {
   const f = await fixture(point, true)
   expect(await f.run('return')).toBeInstanceOf(f.WalletNetworkError)
   expect(f.credits).toEqual([]); expect(f.acknowledgments).toEqual([])
@@ -85,6 +101,14 @@ it.each(['credit','lost credit','transient after credit'])('preserves uncertain 
 it('checks profile after acknowledgment', async () => {
   const f = await fixture('ack')
   expect(await f.run('accept')).toBeInstanceOf(Error)
+})
+it('does not acknowledge through a different profile after the final network read', async () => {
+  const f = await fixture('ack final network')
+  const result = await f.run('accept')
+  expect(f.credits).toEqual([first.toString()])
+  expect(f.acknowledgments).toEqual([])
+  expect(result).toBeInstanceOf(Error)
+  expect(result).not.toBeInstanceOf(f.WalletNetworkError)
 })
 it.each([false, true])('still accepts once on reviewed wallet live=%s', async live => {
   const f = await fixture('none', live)

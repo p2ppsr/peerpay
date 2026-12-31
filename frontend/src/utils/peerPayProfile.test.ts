@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LockingScript, Transaction, UnlockingScript, WalletClient } from '@bsv/sdk'
 import { MessageBoxClient } from '@bsv/message-box-client'
+import { installWalletSession } from './walletSession.fixture'
 
 const first = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
 const second = '03' + first.slice(2)
@@ -8,7 +9,9 @@ const payment = { recipient: second, amount: 5000 }
 const hosted = 'https://peerpay.metanet.app'
 const local = 'http://localhost:5173'
 
+let restoreSession: (() => void) | undefined
 afterEach(() => {
+  restoreSession?.()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.resetModules()
@@ -16,7 +19,7 @@ afterEach(() => {
 
 // Exercise real BRC-29 and Go fee derivation. Both profiles, the unfunded
 // proposal and relay are fixtures. Never contact a real wallet or service.
-async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'proposal' | 'sign' | 'network' | 'never') {
+async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'proposal' | 'sign' | 'network' | 'final network' | 'never') {
   const location = new URL(url)
   vi.stubGlobal('location', location)
   vi.stubGlobal('origin', location.origin)
@@ -24,12 +27,21 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected remote request')))
   let identity = first
   let testnet = false
+  restoreSession = installWalletSession(() => ({ identityKey: identity, network: testnet ? 'testnet' : 'mainnet' })).restore
   let derived = 0
+  let finalRead = false
   const switchAt = (point: string) => { if (point === change) identity = second }
-  vi.spyOn(WalletClient.prototype, 'getNetwork').mockImplementation(async () => ({ network: testnet ? 'testnet' : 'mainnet' }))
+  vi.spyOn(WalletClient.prototype, 'getNetwork').mockImplementation(async () => {
+    if (finalRead) { identity = second; finalRead = false }
+    return { network: testnet ? 'testnet' : 'mainnet' }
+  })
   vi.spyOn(WalletClient.prototype, 'createHmac').mockResolvedValue({ hmac: Array(32).fill(4) })
   vi.spyOn(WalletClient.prototype, 'getPublicKey').mockImplementation(async args => {
-    if (args.identityKey) return { publicKey: identity }
+    if (args.identityKey) {
+      const publicKey = identity
+      if (change === 'final network' && derived > 0) finalRead = true
+      return { publicKey }
+    }
     switchAt(++derived === 1 ? 'derive' : 'fee')
     if (change === 'network') testnet = true
     return { publicKey: first }
@@ -78,7 +90,8 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
 it.each([
   [local, 'send', 'route'], [local, 'send', 'derive'], [local, 'return', 'derive'],
   [hosted, 'send', 'derive'], [hosted, 'send', 'fee'], [hosted, 'return', 'derive'],
-  [local, 'send', 'network'], [local, 'return', 'network']
+  [local, 'send', 'network'], [local, 'return', 'network'],
+  [local, 'send', 'final network'], [local, 'return', 'final network']
 ] as const)('stops %s %s before funding after a change during %s', async (url, kind, change) => {
   const { run, proposals, sign, live, http } = await fixture(url, change)
   const { refusal } = await run(kind)

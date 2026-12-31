@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LockingScript, Transaction, WalletClient } from '@bsv/sdk'
 import { MessageBoxClient } from '@bsv/message-box-client'
+import { installWalletSession } from './walletSession.fixture'
 
 vi.mock('./constants', () => ({ default: { messageboxURL: 'https://fixture.invalid' } }))
+let restoreSession: (() => void) | undefined
 afterEach(() => {
+  restoreSession?.()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.resetModules()
@@ -18,6 +21,8 @@ const relay = 'https://fixture.invalid'
 const refused = { name: 'PeerPaySettlementError', stage: 'wallet-create', walletCode: 'WERR_UNAUTHORIZED' }
 
 async function fixture(url: string, origin = new URL(url).origin) {
+  restoreSession?.()
+  restoreSession = installWalletSession(() => ({ identityKey: recipient, network: 'mainnet' })).restore
   vi.stubGlobal('location', new URL(url))
   vi.stubGlobal('origin', origin)
   const { peerPayClient, sendPayment } = await import('./peerPayClient')
@@ -75,7 +80,7 @@ it.each([hosted, cars, 'https://my-starter.example'])('credits once and proposes
   expect(proposals()).toEqual([[4000]])
 })
 
-it('isolates concurrent hosted sends, returns and the plain inbox wallet', async () => {
+it('keeps overlapping sends, returns and the plain inbox free of each other’s charges', async () => {
   const { normal, returning, proposals, peerPayClient } = await fixture(hosted)
   const results = await Promise.allSettled([normal(), returning()])
   expect(results.every(result => result.status === 'rejected')).toBe(true)

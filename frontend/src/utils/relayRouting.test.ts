@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { PeerPayClient, type IncomingPayment } from '@bsv/message-box-client'
 import { WalletClient } from '@bsv/sdk'
+import { installWalletSession } from './walletSession.fixture'
 
 // Public TTN block 44,000. An ordinary testnet wallet reports the same network string.
 const header = '0000002022e7010e6884c1403a5e0bda1e51bc7159f88b1ae87a880d66fd1d6700000000' +
@@ -14,13 +15,16 @@ const notice: IncomingPayment = {
   token: { amount: 100, transaction: [0], customInstructions: { derivationPrefix: 'AQ==', derivationSuffix: 'Ag==' } }
 }
 
+let restoreSession: (() => void) | undefined
 afterEach(() => {
+  restoreSession?.()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.resetModules()
 })
 
 async function fixture(host: string, network: 'testnet' | 'mainnet') {
+  restoreSession = installWalletSession(() => ({ identityKey: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798', network })).restore
   const location = new URL('https://' + host)
   vi.stubGlobal('location', location)
   vi.stubGlobal('window', { location })
