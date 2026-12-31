@@ -20,6 +20,13 @@ For camera scanning, use HTTPS or loopback localhost with browser camera permiss
 
 There are two independent npm projects, not an npm workspace. `frontend/package-lock.json` controls the app; the root lockfile controls deployment tooling. `npm ci` installs exactly the appropriate lockfile instead of resolving a new dependency set.
 
+The root SDK `^2.5.0` and Toolbox client `2.12.0` overrides apply to the historical
+CARS/LARS CLI dependency tree. They do not select the SDK bundled into the wallet
+application. The workflow verifies from `frontend/`, then explicitly runs
+`npm ci --prefix frontend` before the CARS build and rejects changes to the app's
+manifest or lock. Inspect `frontend/package-lock.json` when qualifying the app,
+and upgrade that SDK pin only after the upstream session package is published.
+
 | Tool/package | Role in this repository |
 | --- | --- |
 | React 18 / ReactDOM | Component state/effects and root rendering. |
