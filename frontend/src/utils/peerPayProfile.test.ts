@@ -46,10 +46,8 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
     if (change === 'network') testnet = true
     return { publicKey: first }
   })
-  vi.spyOn(MessageBoxClient.prototype, 'resolveHostForRecipient').mockImplementation(async () => {
-    switchAt('route')
-    return 'https://relay.invalid'
-  })
+  vi.spyOn(MessageBoxClient.prototype, 'queryAdvertisements').mockImplementation(async () => {switchAt('route');return [{host:'https://relay.invalid',txid:'11'.repeat(32),outputIndex:0,lockingScript:LockingScript.fromHex('51'),beef:[1]}]})
+  vi.spyOn(MessageBoxClient.prototype,'getMessageBoxQuote').mockResolvedValue({deliveryAgentIdentityKey:first,recipientFee:0,deliveryFee:0})
   let template: Transaction
   const proposals: string[] = []
   vi.spyOn(WalletClient.prototype, 'createAction').mockImplementation(async args => {
@@ -137,6 +135,7 @@ it.each(['send', 'return'] as const)('still delivers one %s from the reviewed pr
 it.each(['send', 'return'] as const)('explains an unsupported %s session before any payment request', async kind => {
   const { run, proposals, sign, live, http } = await fixture(local, 'never')
   restoreSession?.()
+  Object.defineProperty(WalletClient.prototype,'bindSession',{configurable:true,writable:true,value:async()=>{throw Object.assign(new Error('Unsupported'),{code:'WALLET_SESSION_UNSUPPORTED'})}})
   const { refusal } = await run(kind)
   expect(refusal).toMatch(/updated wallet.*reconnect.*review/i)
   expect(proposals).toEqual([])

@@ -10,7 +10,7 @@ import { playSfx } from '../utils/sfx'
 import SatoshiAmount, { formatSatoshis } from './SatoshiAmount'
 import { acceptIncomingPayment, rejectIncomingPayment } from '../utils/paymentCompatibility'
 import { canReturn, returnDeduction } from '../utils/paymentCosts'
-import { pendingReview, creationRefusal, WalletNetworkError } from '../utils/paymentReview'
+import { AlreadyReceived, CreditCheckFailed, pendingReview, creationRefusal, WalletNetworkError } from '../utils/paymentReview'
 import { amountBand, reportTelemetryError, reportTelemetryEvent } from '../utils/telemetry'
 
 interface PaymentListProps {
@@ -89,8 +89,14 @@ const PaymentList: React.FC<PaymentListProps> = ({
         context: { amountBand: amountBand(payment.token.amount) }
       })
     } catch (error) {
+      if (!credited && error instanceof AlreadyReceived) {
+        if (attempt?.marker) pendingReturn.clear(attempt.marker)
+        finish()
+        toast.info(action === 'reject' ? 'Already received. Nothing was returned.' : 'Already received. No money was added again.')
+        return
+      }
       if (credited && attempt?.marker) {
-        const refusal = creationRefusal(error)
+        const refusal = creationRefusal(error, 'return')
         if (refusal) {
           pendingReturn.clear(attempt.marker)
           toast.error(`Payment accepted. Return not sent. ${refusal}`, { autoClose: false })
@@ -100,7 +106,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
       } else {
         if (attempt?.marker) pendingReturn.clear(attempt.marker)
         onFailure(error, action === 'reject')
-        toast.error(error instanceof WalletNetworkError ? error.message : 'Check wallet history to see if this payment was added.')
+        toast.error(error instanceof WalletNetworkError || error instanceof CreditCheckFailed ? error.message : 'Check wallet history to see if this payment was added.')
       }
       reportTelemetryError(`payment.${action}_failed`, error, {
         surface: 'inbox', context: { amountBand: amountBand(payment.token.amount) }

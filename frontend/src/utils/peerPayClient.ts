@@ -4,7 +4,8 @@ import { Hash, Utils, WalletClient, type WalletInterface } from '@bsv/sdk'
 import type { IncomingPayment, PaymentParams } from '@bsv/message-box-client'
 import { withPortableCreateActionResults } from './walletCompatibility'
 import { platformCharge } from './paymentCosts'
-import { SendUnavailable, WalletNetworkError } from './paymentReview'
+import { hasCredit } from './walletCredit'
+import { AlreadyReceived, CreditCheckFailed, InboxUnavailable, SendUnavailable, WalletNetworkError } from './paymentReview'
 
 const wallet = withPortableCreateActionResults(new WalletClient())
 let operationWallet: WalletInterface | undefined
@@ -85,6 +86,9 @@ async function checkWalletForPayment(reviewed?: string) {
     return publicKey
   } catch (error) {
     if (error instanceof WalletNetworkError) throw error
+    if (error != null && typeof error === 'object' && Reflect.get(error, 'code') === 'WALLET_SESSION_CHANGED') {
+      throw new WalletSessionUnavailable('Wallet profile changed or its connection expired. Reconnect and review this payment again.')
+    }
     throw new WalletNetworkError('Couldn’t verify your wallet profile. Reconnect and try again.')
   }
 }
@@ -157,7 +161,57 @@ const receivingWallet = new Proxy(connectedWallet, {
 class AppPeerPayClient extends CompatiblePeerPayClient {
   override readonly receiptNetwork = checkWalletNetwork
 
+  // Only a user action checks history. A local completion marker is never
+  // authority to remove an inbox entry, import money or initiate a return.
+  private async reconcile(payment: IncomingPayment, checkOnly: boolean) {
+    const review = receiving
+    if (!review) throw new CreditCheckFailed()
+    await verifyReceive(review)
+    const network = await checkWalletNetwork()
+    const recipient = review.identity
+    try {
+      if (!checkOnly && !await this.readCredit(payment)) {
+        await verifyReceive(review)
+        return false
+      }
+      // The SDK re-reads the same authenticated revision, verifies the
+      // sender-derived script and checks the identity again before cleanup.
+      await this.acknowledgeCreditedPayment(payment, network, async credit => {
+        if (credit.recipient !== recipient || credit.network !== network || !await this.readCredit(payment)) {
+          return []
+        }
+        return [credit]
+      })
+      await verifyReceive(review)
+      return true
+    } catch (error) {
+      if (receiving?.failure) throw receiving.failure
+      if (error instanceof WalletNetworkError) throw error
+      throw new CreditCheckFailed()
+    }
+  }
+
+  async clearReceivedNotice(payment: IncomingPayment) {
+    await this.withReceive(() => this.reconcile(payment, true))
+  }
+
+  private async readCredit(payment: IncomingPayment) {
+    const review = receiving
+    if (!review) throw new CreditCheckFailed()
+    await verifyReceive(review)
+    const exists = await hasCredit(receivingWallet, payment)
+    await verifyReceive(review)
+    return exists
+  }
+
   override async acceptPayment(payment: IncomingPayment) {
+    return this.withReceive(async () => {
+      if (await this.reconcile(payment, false)) throw new AlreadyReceived()
+      return await super.acceptPayment(payment)
+    })
+  }
+
+  private async withReceive<T>(operation: () => Promise<T>): Promise<T> {
     // The SDK keeps the original object's relay binding on this instance.
     // Serialize receives so separate payment approvals cannot share context.
     if (receiveBusy || operationBusy) throw new WalletNetworkError('A payment is already being checked. Wait for its result, then try again.')
@@ -168,7 +222,7 @@ class AppPeerPayClient extends CompatiblePeerPayClient {
       review = { identity: await checkWalletForPayment(), started: false }
       operationWallet = await bindReviewedWallet(review.identity)
       receiving = review
-      const result = await super.acceptPayment(payment)
+      const result = await operation()
       await verifyReceive(review)
       return result
     } catch (error) {
@@ -196,9 +250,19 @@ class AppPeerPayClient extends CompatiblePeerPayClient {
 
 export const peerPayClient = new AppPeerPayClient({
   messageBoxHost: constants.messageboxURL, networkPreset: constants.networkPreset,
-  walletClient: receivingWallet, enableLogging: false
+  walletClient: receivingWallet, enableLogging: false, currentNetwork: checkWalletNetwork
 })
 
+// Pin the quoted inbox to this payment. A quote permits no extra fee and
+// isn't proof of delivery. Never treat a later transport error as a refusal.
+async function checkedInbox(recipient: string) {
+  const reviewed = await checkWalletForPayment()
+  const host = await peerPayClient.preflightPayment(recipient, pinnedRelay).catch(() => {
+    throw new InboxUnavailable()
+  })
+  await checkWalletForPayment(reviewed)
+  return { host, reviewed }
+}
 // Discovery, key derivation and hosted fee preparation all yield before
 // funding. Recheck the connected profile at each wallet boundary and keep
 // the decision local to this attempt, even when a send overlaps a return.
@@ -288,16 +352,16 @@ async function withReviewedWallet(
   }
 }
 
-export async function sendReturn(payment: PaymentParams) {
-  const reviewed = await checkWalletForPayment()
-  return withReviewedWallet(reviewed, sender => sender.sendPayment(payment, pinnedRelay))
+export async function sendReturn({ recipient, amount }: PaymentParams) {
+  const { host, reviewed } = await checkedInbox(recipient)
+  return withReviewedWallet(reviewed, sender => sender.sendPayment({ recipient, amount }, host))
 }
 
-export async function sendPayment(payment: PaymentParams) {
-  const reviewed = await checkWalletForPayment()
-  if (!platformCharge) return withReviewedWallet(reviewed, sender => sender.sendLivePayment(payment, pinnedRelay))
-  const { sendHostedPayment } = await import('./hostedSender').catch(() => {
+export async function sendPayment({ recipient, amount }: PaymentParams) {
+  const hosted = platformCharge && await import('./hostedSender').catch(() => {
     throw new SendUnavailable()
   })
-  return withReviewedWallet(reviewed, (sender, funding) => sendHostedPayment(payment, funding, sender))
+  const { host, reviewed } = await checkedInbox(recipient)
+  if (!hosted) return withReviewedWallet(reviewed, sender => sender.sendLivePayment({ recipient, amount }, host))
+  return withReviewedWallet(reviewed, (sender, funding) => hosted.sendHostedPayment({ recipient, amount }, funding, sender, host))
 }

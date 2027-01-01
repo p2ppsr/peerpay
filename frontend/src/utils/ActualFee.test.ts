@@ -4,7 +4,7 @@ import { MessageBoxClient } from '@bsv/message-box-client'
 import { installWalletSession } from './walletSession.fixture'
 
 vi.mock('./constants', () => ({ default: { messageboxURL: 'https://fixture.invalid' } }))
-let restoreSession: (() => void) | undefined
+let restoreSession: (()=>void)|undefined
 afterEach(() => {
   restoreSession?.()
   vi.restoreAllMocks()
@@ -22,7 +22,7 @@ const refused = { name: 'PeerPaySettlementError', stage: 'wallet-create', wallet
 
 async function fixture(url: string, origin = new URL(url).origin) {
   restoreSession?.()
-  restoreSession = installWalletSession(() => ({ identityKey: recipient, network: 'mainnet' })).restore
+  restoreSession=installWalletSession(()=>({identityKey:recipient,network:'mainnet'})).restore
   vi.stubGlobal('location', new URL(url))
   vi.stubGlobal('origin', origin)
   const { peerPayClient, sendPayment } = await import('./peerPayClient')
@@ -38,12 +38,17 @@ async function fixture(url: string, origin = new URL(url).origin) {
   vi.spyOn(WalletClient.prototype, 'createHmac').mockResolvedValue({ hmac: Array(32).fill(4) })
   vi.spyOn(WalletClient.prototype, 'getPublicKey').mockResolvedValue({ publicKey: recipient })
   const create = vi.spyOn(WalletClient.prototype, 'createAction').mockRejectedValue({ code: 'WERR_UNAUTHORIZED' })
-  const resolve = vi.spyOn(MessageBoxClient.prototype, 'resolveHostForRecipient').mockResolvedValue(relay)
+  const ad = { host: relay, txid: '11'.repeat(32), outputIndex: 0, lockingScript: LockingScript.fromHex('51'), beef: [1] }
+  const discover = vi.spyOn(peerPayClient, 'queryAdvertisements').mockResolvedValue([ad])
+  const quote = vi.spyOn(peerPayClient, 'getMessageBoxQuote').mockResolvedValue({
+    deliveryAgentIdentityKey: recipient, recipientFee: 0, deliveryFee: 0
+  })
+  const fallback = vi.spyOn(MessageBoxClient.prototype, 'resolveHostForRecipient').mockRejectedValue(new Error('unexpected route lookup'))
   const credit = vi.spyOn(peerPayClient, 'acceptPayment').mockResolvedValue({ paymentResult: { accepted: true } })
   const normal = () => sendPayment({ recipient, amount: 5000 })
   const returning = () => rejectIncomingPayment(payment)
   const proposals = () => create.mock.calls.map(([args]) => args.outputs?.map(output => output.satoshis))
-  return { create, credit, resolve, normal, returning, payment, proposals, peerPayClient, subtotal, platformCharge }
+  return { create, credit, discover, quote, ad, fallback, normal, returning, payment, proposals, peerPayClient, subtotal, platformCharge }
 }
 
 it.each([
@@ -72,15 +77,39 @@ it.each([
 })
 
 it.each([hosted, cars, 'https://my-starter.example'])('credits once and proposes a return without a fee output on %s', async url => {
-  const { credit, resolve, returning, payment, proposals } = await fixture(url)
+  const { credit, discover, quote, fallback, returning, payment, proposals } = await fixture(url)
   await expect(returning()).rejects.toMatchObject(refused)
   expect(credit).toHaveBeenCalledOnce()
   expect(credit.mock.calls[0][0]).toBe(payment)
-  expect(resolve).toHaveBeenCalledWith(payment.sender)
+  expect(discover).toHaveBeenCalledExactlyOnceWith(payment.sender)
+  expect(quote).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipient: payment.sender }), relay)
+  expect(fallback).not.toHaveBeenCalled()
   expect(proposals()).toEqual([[4000]])
 })
 
-it('keeps overlapping sends, returns and the plain inbox free of each other’s charges', async () => {
+for (const [name, url, isReturn] of [
+  ['hosted send', hosted, false], ['ordinary send', 'https://my-starter.example', false], ['return', hosted, true]
+] as const) {
+  it.each(['missing', 'conflicting', 'unavailable', 'delivery fee', 'recipient fee'])(
+    `stops a ${name} before funding for a %s inbox`, async problem => {
+      const { ad, discover, quote, fallback, normal, returning, credit, create } = await fixture(url)
+      if (problem === 'missing') discover.mockResolvedValue([])
+      if (problem === 'conflicting') discover.mockResolvedValue([ad, { ...ad, host: 'https://other.invalid' }])
+      if (problem === 'unavailable') quote.mockRejectedValue(new Error('unavailable'))
+      if (problem.endsWith('fee')) quote.mockResolvedValue({
+        deliveryAgentIdentityKey: recipient,
+        deliveryFee: problem === 'delivery fee' ? 1 : 0,
+        recipientFee: problem === 'recipient fee' ? 1 : 0
+      })
+      const { InboxUnavailable } = await import('./paymentReview')
+      await expect(isReturn ? returning() : normal()).rejects.toBeInstanceOf(InboxUnavailable)
+      expect(credit).toHaveBeenCalledTimes(isReturn ? 1 : 0)
+      expect(create).not.toHaveBeenCalled()
+      expect(fallback).not.toHaveBeenCalled()
+    })
+}
+
+it('isolates concurrent hosted sends, returns and the plain inbox wallet', async () => {
   const { normal, returning, proposals, peerPayClient } = await fixture(hosted)
   const results = await Promise.allSettled([normal(), returning()])
   expect(results.every(result => result.status === 'rejected')).toBe(true)

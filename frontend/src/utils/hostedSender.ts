@@ -8,9 +8,9 @@ import { platformCharge } from './paymentCosts'
 // Use Go only for the sender's wallet request. Deliver the payment through
 // the existing authenticated connection and never open a second listener.
 export function sendHostedPayment(
-  payment: PaymentParams, wallet: WalletInterface, transport: CompatiblePeerPayClient
+  payment: PaymentParams, wallet: WalletInterface, transport: CompatiblePeerPayClient, host: string
 ) {
-  if (!platformCharge) return transport.sendLivePayment(payment)
+  if (!platformCharge) return transport.sendLivePayment(payment, host)
 
   class HostedSender extends CompatiblePeerPayClient {
     override sendLiveMessage(...args: Parameters<CompatiblePeerPayClient['sendLiveMessage']>) {
@@ -26,5 +26,5 @@ export function sendHostedPayment(
       walletUnavailable: { title: 'Instant, secure payments.' }
     })
   })
-  return sender.sendLivePayment(payment)
+  return sender.sendLivePayment(payment, host)
 }

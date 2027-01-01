@@ -62,6 +62,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
   }
 
   const clearRecipient = () => {
+    setRefusal(undefined)
     setRecipient(null)
   }
 
@@ -240,7 +241,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
 
   return (
     <Box component='form' onSubmit={handleSubmit} className='payment-form-root'>
-      {refusal && <Alert severity='info' onClose={() => setRefusal(undefined)}>{refusal}</Alert>}
+      {refusal && <Alert severity='info' tabIndex={-1} ref={focusHeading} onClose={() => setRefusal(undefined)}>{refusal}</Alert>}
       {recipient ? (
         <Box className='recipient-card'>
           <Avatar src={recipient.avatarURL} sx={{ bgcolor: 'primary.main', width: 44, height: 44 }}>

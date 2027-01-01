@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import PaymentForm from './PaymentForm'
 import RecentlySentList from './RecentlySentList'
 import * as costs from '../utils/paymentCosts'
-import { pendingReview, SendUnavailable } from '../utils/paymentReview'
+import { InboxUnavailable, pendingReview, SendUnavailable } from '../utils/paymentReview'
 
 const send = vi.hoisted(() => vi.fn())
 vi.mock('../utils/peerPayClient', () => ({ sendPayment: send }))
@@ -149,6 +149,21 @@ it('itemizes the hosted fee and shows the same total before and after approval',
   expect(row).toContain('For recipient · 5,000 sats')
   expect(row).toContain('Metanet platform fee · 103,301 sats')
   expect(row).toContain('Total 108,301 sats before wallet fees')
+})
+
+it('keeps a blocked draft editable without implying the wallet was charged', async () => {
+  send.mockRejectedValueOnce(new InboxUnavailable())
+  await prepare()
+  await act(async () => button('Send Payment')!.click())
+  expect(document.activeElement).toBe(document.querySelector('[role=alert]'))
+  expect(document.activeElement?.textContent).toMatch(/nothing sent.*extra fee/i)
+  expect(button('Send Payment')?.disabled).toBe(false)
+  expect(document.querySelector('input')!.value).toBe('5000')
+  expect(pendingReview('send').read()).toBeNull()
+  await act(async () => button('Change')!.click())
+  expect(document.querySelector('[role=alert]')).toBeNull()
+  expect(send).toHaveBeenCalledOnce()
+  expect(onSend).not.toHaveBeenCalled()
 })
 
 it('distinguishes a failed hosted module load from an uncertain payment', async () => {

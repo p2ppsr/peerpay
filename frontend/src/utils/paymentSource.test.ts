@@ -37,18 +37,19 @@ function notice(transaction: number[] | string) {
   }
 }
 
-function fixture(transaction: number[] | string) {
+function fixture(transaction: number[] | string, network: 'main' | 'ttn' = 'main') {
   const credit = vi.fn(async (_req: { tx: number[] }) => ({ accepted: true }))
   const walletClient = {
+    getNetwork: async () => ({ network: network === 'main' ? 'mainnet' : 'testnet' }),
     getPublicKey: async () => ({ publicKey: recipient.toString() }), internalizeAction: credit
   } as unknown as WalletInterface
-  const client = new CompatiblePeerPayClient({ walletClient, messageBoxHost: fallback })
+  const client = new CompatiblePeerPayClient({ walletClient, messageBoxHost: fallback, currentNetwork: async () => network })
   app.peerPayClient = client
   const fresh = [notice(transaction)]
   type Page = { messages: typeof fresh, host: string, offset: number, nextOffset: number, hasMore: boolean }
   type Relay = {
     readInboxPage(box: string, options: { host?: string, messageId?: string }): Promise<Page>
-    acknowledgeInboxMessage(id: string, relay: string): Promise<string>
+    acknowledgeInboxMessage(id: string, relay: string, revision?: string): Promise<string>
   }
   const read = vi.spyOn(MessageBoxClient.prototype as unknown as Relay, 'readInboxPage')
     .mockImplementation(async (_box, options) => ({
@@ -66,7 +67,7 @@ function fixture(transaction: number[] | string) {
     await client.listenForLivePayments({ overrideHost: host, onPayment: payment => rows.push(payment) })
     return rows[0]
   }
-  return { list, fresh, read, credit, pagedAck, liveAck }
+  return { client, list, fresh, read, credit, pagedAck, liveAck }
 }
 
 it.each([
@@ -85,7 +86,7 @@ it.each([
   expect(ack).toHaveBeenCalledOnce()
   expect(ack.mock.invocationCallOrder[0]).toBeGreaterThan(credit.mock.invocationCallOrder[0])
   if (live) expect(liveAck).toHaveBeenCalledWith({ messageIds: [messageId], host })
-  else expect(pagedAck).toHaveBeenCalledWith(messageId, host)
+  else expect(pagedAck).toHaveBeenCalledWith(messageId, host, undefined)
   expect(live ? pagedAck : liveAck).not.toHaveBeenCalled()
 })
 
@@ -127,7 +128,6 @@ duplicate.mergeTransaction(subject)
 duplicate.txs.push(duplicate.txs[1])
 
 it.each([
-  ['ambiguous plain graph', graph.toBinary()],
   ['duplicate subject', [...atomic.slice(0, 36), ...duplicate.toBinary()]],
   ['missing subject', [...atomic.slice(0, 36), ...unrelated.toBEEF()]],
   ['truncated graph', overfull.slice(0, -1)],
@@ -140,4 +140,119 @@ it.each([
   expect(credit).not.toHaveBeenCalled()
   expect(pagedAck).not.toHaveBeenCalled()
   expect(liveAck).not.toHaveBeenCalled()
+})
+
+it('leaves an ambiguous plain graph unread in the inbox before offering acceptance', async () => {
+  const { client, credit, pagedAck, liveAck } = fixture(graph.toBinary())
+  const page = await client.listIncomingPaymentsPage({ host })
+  expect(page.payments).toHaveLength(0)
+  expect(page.skipped).toBe(1)
+  expect(credit).not.toHaveBeenCalled()
+  expect(pagedAck).not.toHaveBeenCalled()
+  expect(liveAck).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('keeps an incomplete plain graph visible as unreadable and accepts a later complete proof once (base64=%s)', async encoded => {
+  const missing = new Transaction()
+  missing.addInput({ sourceTXID: previous.id('hex'), sourceOutputIndex: 0, unlockingScript: LockingScript.fromHex('51') })
+  missing.addOutput({ satoshis: 100, lockingScript: lock })
+  const incomplete = missing.toBEEF()
+  const { client, fresh, list, credit, pagedAck, liveAck } = fixture(encoded ? Utils.toBase64(incomplete) : incomplete)
+  const blocked = await client.listIncomingPaymentsPage({ host })
+  expect(blocked.payments).toHaveLength(0)
+  expect(blocked.skipped).toBe(1)
+  expect(credit).not.toHaveBeenCalled()
+  expect(pagedAck).not.toHaveBeenCalled()
+  expect(liveAck).not.toHaveBeenCalled()
+  fresh[0] = notice(atomic)
+  await acceptIncomingPayment(await list())
+  expect(credit).toHaveBeenCalledOnce()
+  expect(pagedAck).toHaveBeenCalledOnce()
+  expect(liveAck).not.toHaveBeenCalled()
+})
+
+const revision = 'a'.repeat(64)
+const recorded = {
+  network: 'main' as const, sender, recipient: recipient.toString(), amount: 100,
+  txid: subject.id('hex'), outputIndex: 0
+}
+it.each([true, false])('acknowledges only the exact accepted revision on its original relay (live=%s)', async live => {
+  const { client, list, fresh, credit, pagedAck, liveAck } = fixture(subject.toBEEF())
+  if (live) liveAck.mockImplementationOnce(args => MessageBoxClient.prototype.acknowledgeMessage.call(client, args))
+  Object.assign(fresh[0], { ackRevision: revision })
+  const original = await list(live)
+  credit.mockImplementationOnce(async () => {
+    fresh[0] = Object.assign(notice(replacement), { ackRevision: 'b'.repeat(64) })
+    return { accepted: true }
+  })
+  pagedAck.mockRejectedValueOnce(new Error('409: message changed'))
+  await acceptIncomingPayment(original)
+  expect(credit).toHaveBeenCalledOnce()
+  expect(pagedAck).toHaveBeenCalledExactlyOnceWith(messageId, host, revision)
+  if (live) expect(liveAck).toHaveBeenCalledExactlyOnceWith({ messageIds: [messageId], host, ackRevision: revision })
+  else expect(liveAck).not.toHaveBeenCalled()
+  const next = await list()
+  expect(Transaction.fromAtomicBEEF(next.token.transaction).id('hex')).toBe(alternate.id('hex'))
+})
+
+it.each(['main', 'ttn'] as const)('recovers a lost %s relay response from fresh credit without a second wallet action', async network => {
+  const { client, list, fresh, credit, pagedAck, liveAck } = fixture(subject.toBEEF(), network)
+  Object.assign(fresh[0], { ackRevision: revision })
+  pagedAck.mockRejectedValueOnce(new Error('lost response')).mockResolvedValueOnce('success')
+  await acceptIncomingPayment(await list())
+  const pending = await list()
+  const expected = { ...recorded, network }
+  const verify = vi.fn(async () => [expected])
+  await client.acknowledgeCreditedPayment(pending, network, verify)
+  expect(verify).toHaveBeenCalledExactlyOnceWith(expected)
+  expect(credit).toHaveBeenCalledOnce()
+  expect(pagedAck.mock.calls).toEqual([[messageId, host, revision], [messageId, host, revision]])
+  expect(liveAck).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['missing', []], ['ambiguous', [recorded, recorded]], ['wrong amount', [{ ...recorded, amount: 101 }]],
+  ['different output', [{ ...recorded, outputIndex: 1 }]], ['wrong network', [{ ...recorded, network: 'ttn' as const }]]
+] as const)('keeps the notice on %s credit evidence without recrediting', async (_, evidence) => {
+  const { client, list, fresh, credit, pagedAck, liveAck } = fixture(atomic)
+  Object.assign(fresh[0], { ackRevision: revision })
+  await expect(client.acknowledgeCreditedPayment(await list(), 'main', async () => evidence)).rejects.toThrow(/credit/i)
+  expect(credit).not.toHaveBeenCalled()
+  expect(pagedAck).not.toHaveBeenCalled()
+  expect(liveAck).not.toHaveBeenCalled()
+})
+
+it('keeps the replacement after HTTP 409 and never falls back to deleting by ID', async () => {
+  const credit = vi.fn(async () => {
+    current = { ...notice(replacement), ackRevision: 'b'.repeat(64) }
+    return { accepted: true }
+  })
+  const walletClient = {
+    getNetwork: async () => ({ network: 'mainnet' }),
+    getPublicKey: async () => ({ publicKey: recipient.toString() }), internalizeAction: credit
+  } as unknown as WalletInterface
+  const client = new CompatiblePeerPayClient({ walletClient, messageBoxHost: fallback })
+  app.peerPayClient = client
+  let current = { ...notice(subject.toBEEF()), ackRevision: revision }
+  type Transport = { authenticatedFetch(url: string, args: { body: string, allowPayments: boolean, requireMutualAuth: boolean }): Promise<Response> }
+  const acknowledgements: unknown[] = []
+  const requests: Array<{ origin: string, paid: boolean, mutual: boolean, revision?: boolean }> = []
+  vi.spyOn(client as unknown as Transport, 'authenticatedFetch').mockImplementation(async (url, args) => {
+    const request = JSON.parse(args.body)
+    const { origin, pathname } = new URL(url)
+    requests.push({ origin, paid: args.allowPayments, mutual: args.requireMutualAuth, revision: request.includeAckRevision })
+    if (pathname === '/listMessages') {
+      return Response.json({ status: 'success', offset: 0, nextOffset: 1, limit: request.limit, hasMore: false, messages: [current] })
+    }
+    if (pathname !== '/acknowledgeMessage') throw new Error('Unexpected operation')
+    acknowledgements.push(request)
+    return Response.json({ status: 'error' }, { status: 409 })
+  })
+  const [original] = (await client.listIncomingPaymentsPage({ host })).payments
+  await acceptIncomingPayment(original)
+  const [next] = (await client.listIncomingPaymentsPage({ host })).payments
+  expect(Transaction.fromAtomicBEEF(next.token.transaction).id('hex')).toBe(alternate.id('hex'))
+  expect(credit).toHaveBeenCalledOnce()
+  expect(acknowledgements).toEqual([{ expectedMessage: { messageId, ackRevision: revision } }])
+  expect(requests).toEqual([true, true, undefined, true].map(revision => ({ origin: host, paid: false, mutual: true, revision })))
 })

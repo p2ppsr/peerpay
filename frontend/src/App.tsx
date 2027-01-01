@@ -8,7 +8,7 @@ import './App.scss'
 import { toast } from 'react-toastify'
 
 import constants from './utils/constants'
-import { pendingReview, WalletNetworkError } from './utils/paymentReview'
+import { AlreadyReceived, pendingReview, WalletNetworkError } from './utils/paymentReview'
 import { useInbox } from './utils/useInbox'
 import SatoshiAmount from './components/SatoshiAmount'
 import { acceptIncomingPayment } from './utils/paymentCompatibility'
@@ -25,7 +25,7 @@ export interface SentPayment {
 const pendingReturn = pendingReview('return')
 
 const App: React.FC = () => {
-  const { payments, paymentKey, creditReview, beginCredit, dismissCreditReminder, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
+  const { payments, receipt, clearReceipt, paymentKey, creditReview, beginCredit, dismissCreditReminder, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
   const walletReady = inboxStatus !== 'connecting' && inboxStatus !== 'disconnected'
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
@@ -34,8 +34,21 @@ const App: React.FC = () => {
   const listed = new Set(paymentKey ? payments.map(paymentKey) : [])
   const reminders = [...(creditReview ?? [])].flatMap(([key, state]) =>
     !listed.has(key) && state !== 'reviewed' ? [key] : [])
-  const showEmptyInbox = !reminders.length && inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
+  const showEmptyInbox = !receipt && !reminders.length && inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
   const [bulkAccepting, setBulkAccepting] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const checkWallet = async () => {
+    if (!receipt || checking || bulkAccepting || rowBusy) return
+    setChecking(true)
+    try {
+      await clearReceipt(receipt)
+      toast.info('Already received. The notice was cleared.')
+    } catch {
+      toast.error('Couldn’t verify this receipt. Check your wallet history. No money moved.')
+    } finally {
+      setChecking(false)
+    }
+  }
 
   const totalIncomingAmount = ready.reduce((sum, payment) => {
     const amount = Number(payment.token.amount)
@@ -61,6 +74,7 @@ const App: React.FC = () => {
       surface: 'inbox',
       context: { paymentCount: ready.length }
     })
+    let prior = 0
     const results: Array<{ ok: boolean }> = []
     for (const p of ready) {
       const onFailure = beginCredit(p)
@@ -73,6 +87,11 @@ const App: React.FC = () => {
         finish(p)
         results.push({ ok: true })
       } catch (e) {
+        if (e instanceof AlreadyReceived) {
+          finish(p)
+          prior++
+          continue
+        }
         onFailure(e)
         if (e instanceof WalletNetworkError) {
           toast.error(e.message)
@@ -84,6 +103,7 @@ const App: React.FC = () => {
     }
     const accepted = results.filter(r => r.ok).length
     const failed = results.length - accepted
+    if (prior) toast.info(`${prior} already received. No money was added again.`)
     if (accepted) toast.success(`Accepted ${accepted} payment${accepted !== 1 ? 's' : ''}.`)
     if (failed) toast.error(`Check wallet history for ${failed} ${failed === 1 ? 'payment. It' : 'payments. They'} may already be there.`)
     reportTelemetryEvent('payments.bulk_accept_finished', {
@@ -131,6 +151,16 @@ const App: React.FC = () => {
           <Typography id='incoming-payments' tabIndex={-1} variant='h6' component='h2' className='peerpay-section-title'>
             Incoming Payments
           </Typography>
+          {receipt && !returnUnconfirmed && inboxStatus === 'ready' && (
+            <Alert role='status' severity='info' sx={{ mb: 2 }}>
+              {!payments.length && !unreadable && !liveFailed && 'No incoming payments to accept. '}
+              Check an earlier <SatoshiAmount amount={receipt.token.amount} /> payment to clear its notice. No money will move.
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', m: 1, minHeight: 44 }}
+                disabled={checking || rowBusy || bulkAccepting} onClick={checkWallet}>
+                {checking ? 'Checking…' : 'Check wallet'}
+              </Button>
+            </Alert>
+          )}
           {reminders.length > 0 && inboxStatus === 'ready' && (
             <Alert severity='warning' sx={{ mb: 2 }}>
               An earlier payment may already be in your wallet. Check wallet history before taking further action.
@@ -163,7 +193,7 @@ const App: React.FC = () => {
                 variant='contained'
                 color='primary'
                 onClick={handleAcceptAll}
-                disabled={bulkAccepting || rowBusy}
+                disabled={checking || bulkAccepting || rowBusy}
                 sx={{ minHeight: 44 }}
               >
                 {bulkAccepting ? (
@@ -211,7 +241,7 @@ const App: React.FC = () => {
               onBusy={setRowBusy}
               onReturnUnconfirmed={setReturnUnconfirmed}
               returningDisabled={!!returnUnconfirmed}
-              isBulkAccepting={bulkAccepting || rowBusy}
+              isBulkAccepting={checking || bulkAccepting || rowBusy}
             />
           )}
         </Paper>

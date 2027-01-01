@@ -43,11 +43,24 @@ export function pendingReview(kind: 'send' | 'return') {
 }
 
 export class SendUnavailable extends Error {}
+export class InboxUnavailable extends Error {}
+export class AlreadyReceived extends Error {
+  constructor() { super('Already received. Nothing was sent.') }
+}
+export class CreditCheckFailed extends Error {
+  constructor() { super('Couldn’t verify this payment. Check your wallet history before trying again.') }
+}
 export class WalletNetworkError extends Error {}
 
 // A generic failure or a message saying "cancelled" cannot establish that
 // no action was signed. Only explicit pre-sign refusals are safe to distinguish.
-export function creationRefusal(error: unknown): string | undefined {
+export function creationRefusal(error: unknown, action: 'send' | 'return' = 'send'): string | undefined {
+  if (error instanceof InboxUnavailable) {
+    const reason = 'We couldn’t confirm delivery without an extra fee.'
+    return action === 'return'
+      ? `${reason} Contact the sender.`
+      : `Nothing sent. ${reason} Check with the recipient before trying again.`
+  }
   if (error instanceof WalletNetworkError) return error.message
   if (error instanceof SendUnavailable) return 'No payment was sent. Check your connection, reload PeerPay and try again.'
   if (!error || typeof error !== 'object') return

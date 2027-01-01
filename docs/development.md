@@ -25,7 +25,7 @@ CARS/LARS CLI dependency tree. They do not select the SDK bundled into the walle
 application. The workflow verifies from `frontend/`, then explicitly runs
 `npm ci --prefix frontend` before the CARS build and rejects changes to the app's
 manifest or lock. Inspect `frontend/package-lock.json` when qualifying the app,
-and upgrade that SDK pin only after the upstream session package is published.
+and qualify the published SDK pin with the app's frozen lock.
 
 | Tool/package | Role in this repository |
 | --- | --- |

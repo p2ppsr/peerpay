@@ -5,14 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Hash, LockingScript, MerklePath, Transaction, Utils } from '@bsv/sdk'
 import type { IncomingPayment } from '@bsv/message-box-client'
 import App from './App'
-import { WalletNetworkError } from './utils/paymentReview'
+import { InboxUnavailable, WalletNetworkError } from './utils/paymentReview'
 import { reportTelemetryEvent } from './utils/telemetry'
 import { toast } from 'react-toastify'
 
 const client = vi.hoisted(() => ({
   listIncomingPaymentsPage: vi.fn(), init: vi.fn(), getIdentityKey: vi.fn(), receiptNetwork: vi.fn(),
   listenForLivePayments: vi.fn(), initializeConnection: vi.fn(), disconnectWebSocket: vi.fn(),
-  acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn(), onLiveStatus: vi.fn(), joinRoom: vi.fn()
+  clearReceivedNotice: vi.fn(), acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn(), onLiveStatus: vi.fn(), joinRoom: vi.fn()
 }))
 vi.mock('./utils/peerPayClient', () => ({ peerPayClient: client, sendReturn: client.sendPayment }))
 vi.mock('./utils/constants', () => ({ default: { messageboxURL: 'https://relay.invalid' } }))
@@ -613,6 +613,19 @@ it('keeps 1,999 sats available for acceptance and only returns 1,000 from 2,000 
   expect(localStorage.getItem('peerpay:return-unconfirmed:v1')).toBeNull()
 })
 
+it('explains a blocked return after credit and never offers the original again', async () => {
+  client.sendPayment.mockRejectedValueOnce(new InboxUnavailable())
+  await mount()
+  await act(async () => read.resolve([fixture('return', 2000)]))
+  await click('Return')
+  await click('Return 1,000')
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.sendPayment).toHaveBeenCalledOnce()
+  expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Payment accepted. Return not sent.*extra fee/), { autoClose: false })
+  expect(localStorage.getItem('peerpay:return-unconfirmed:v1')).toBeNull()
+  expect(rows()).toHaveLength(0)
+})
+
 it('does not credit or return when the interruption marker cannot be persisted', async () => {
   await mount()
   await act(async () => read.resolve([fixture('minimum', 2000)]))
@@ -902,6 +915,51 @@ it('keeps the review choice stable on repeat activation without starting another
   expect(rows()[0].textContent).toContain('History can be delayed')
   expect(client.acceptPayment).toHaveBeenCalledOnce()
   expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+it('offers receipt cleanup after a lost response without a second credit or a return', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => root.unmount())
+  await mount()
+  await act(async () => read.resolve([refreshed(first)]))
+  expect(rows()).toHaveLength(0)
+  expect(button('Check wallet')).toBeDefined()
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+it('rechecks a saved notice only on request and preserves it when verification fails', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => root.unmount())
+  await mount()
+  const prior = refreshed(first)
+  await act(async () => read.resolve([prior]))
+  expect(client.clearReceivedNotice).not.toHaveBeenCalled()
+  client.clearReceivedNotice.mockRejectedValueOnce(new Error('offline'))
+  await click('Check wallet')
+  expect(client.clearReceivedNotice).toHaveBeenCalledExactlyOnceWith(prior)
+  expect(button('Check wallet')).toBeDefined()
+  await click('Check wallet')
+  expect(() => button('Check wallet')).toThrow()
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+it('never interprets a recovered credit as permission for a return', async () => {
+  const { AlreadyReceived } = await import('./utils/paymentReview')
+  await mount()
+  await act(async () => read.resolve([fixture('sent-before', 5000)]))
+  client.acceptPayment.mockRejectedValueOnce(new AlreadyReceived())
+  await click('Return')
+  await click('Return 4,000')
+  expect(toast.info).toHaveBeenCalledWith('Already received. Nothing was returned.')
+  expect(client.sendPayment).not.toHaveBeenCalled()
+  expect(localStorage.getItem('peerpay:return-unconfirmed:v1')).toBeNull()
+  expect(rows()).toHaveLength(0)
 })
 
 it.each(['same', 'different'])('retains a newer listed proof over an earlier live notice with %s delivery ID', async id => {

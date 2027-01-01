@@ -122,9 +122,9 @@ deployment-info.json       Frontend-only LARS/CARS configuration
 package-lock.json          Separate orchestration dependency lockfile
 ```
 
-The frontend `0.1.59` lockfile resolves SDK `4.5.0`, Message Box client `2.10.1`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
+The frontend `0.1.59` lockfile resolves SDK `4.6.0`, Message Box client `2.11.0`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
 
-### Payment profile affinity candidate
+### Payment profile affinity and receipt cleanup
 
 Consequential sends, accepts and returns now require the optional provider-negotiated
 `WalletClient.bindSession` extension. The original relay client and authenticated
@@ -139,10 +139,20 @@ PeerPay binds the same reviewed profile once to verify and finish acknowledgemen
 It never repeats the wallet import or creates a return during that refresh. A
 different profile cannot use the original payment's refresh.
 
-The session extension is an upstream SDK candidate. Publish it and integrate that
-SDK version and supporting wallet providers before deploying this frontend. The
-current published SDK `4.5.0` does not implement the extension. Local provider fixtures
-and provisional SDK tests do not establish production interoperability by themselves.
+SDK `4.6.0` supplies the optional session extension. Supporting wallet providers
+must enforce it through their concrete profile wallet and permission layer.
+Message Box client `2.11.0` keeps the original authenticated notice and conditionally
+acknowledges its delivery revision. Clearing a recovered notice independently checks
+the wallet credit first. Checking that receipt never imports it again or starts a return.
+
+Before deployment, upgrade every configured relay replica and apply its delivery
+revision migration. Qualify stale-revision refusal, replacement retention, legacy
+clients and rollback. Never fall back to deleting by ID after a conditional refusal.
+This frontend's merge deploys the app, so complete that relay qualification first.
+
+Automatic receipt cleanup refuses self-payments or merged outgoing history when
+the wallet cannot independently prove the received output's ownership. The notice
+and funds stay intact. Check the original wallet history before any further action.
 
 ## Reuse and contribution
 

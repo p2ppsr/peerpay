@@ -8,7 +8,7 @@ const sender = PrivateKey.fromRandom().toPublicKey().toString()
 const tx = new Transaction()
 tx.addOutput({ satoshis: 5000, lockingScript: new P2PKH().lock(first.toAddress()) })
 const host = 'https://relay.invalid'
-const notice = () => ({ messageId: 'receipt', sender, created_at: '', updated_at: '', body: {
+const notice = () => ({ messageId: 'receipt', ackRevision:'a'.repeat(64), sender, created_at: '', updated_at: '', body: {
   amount: 5000, transaction: tx.toAtomicBEEF(), customInstructions: { derivationPrefix: 'AQ==', derivationSuffix: 'Ag==' }
 } })
 let restoreSession: (() => void) | undefined
@@ -21,10 +21,16 @@ async function fixture(change: string, live = false) {
   let derived = false, finalRead = false, postCreditReads = 0
   let identity = first.toString(), network: 'mainnet' | 'testnet' = 'mainnet', armed = false
   let generation = 0
+  let expiredAtIdentity = false
   const session = installWalletSession(() => ({ identityKey: identity, network, generation }))
   restoreSession = session.restore
   const credits: string[] = [], acknowledgments: string[] = []
+  vi.spyOn(WalletClient.prototype, 'listActions').mockResolvedValue({totalActions:0,actions:[]})
   vi.spyOn(WalletClient.prototype, 'getNetwork').mockImplementation(async () => {
+    if (creditedOnce && change === 'expiry identity' && !expiredAtIdentity) {
+      generation++
+      expiredAtIdentity = true
+    }
     if (finalRead) { identity = second; finalRead = false }
     return { network }
   })
@@ -62,7 +68,7 @@ async function fixture(change: string, live = false) {
     acknowledgments.push(identity)
     if (change === 'ack') identity = second
     if (change === 'expiry ack') generation++
-    return 'ok'
+    return 'success'
   }
   vi.spyOn(MessageBoxClient.prototype as unknown as Relay, 'acknowledgeInboxMessage').mockImplementation(ack)
   vi.spyOn(MessageBoxClient.prototype, 'acknowledgeMessage').mockImplementation(ack)
@@ -134,7 +140,7 @@ it('serializes received payments and releases the approval after its result', as
   expect(f.credits).toHaveLength(2)
 })
 
-it.each(['expiry credit','expiry ack'])('retains a known credit after %s without repeating it', async change => {
+it.each(['expiry credit','expiry ack','expiry identity'])('retains a known credit after %s without repeating it', async change => {
   const f = await fixture(change)
   expect(await f.run('accept')).toBeUndefined()
   expect(f.credits).toEqual([first.toString()])

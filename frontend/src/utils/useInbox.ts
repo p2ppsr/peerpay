@@ -155,6 +155,12 @@ function completedPayments(identity: string, network: string) {
 }
 
 export function useInbox() {
+  const [receipts, setReceipts] = useState<IncomingPayment[]>([])
+  async function clearReceipt(payment: IncomingPayment) {
+    await peerPayClient.clearReceivedNotice(payment)
+    setReceipts(previous => previous.filter(item => item !== payment))
+  }
+
   const [payments, setPayments] = useState<IncomingPayment[]>([])
   const [inboxStatus, setInboxStatus] = useState<'connecting' | 'disconnected' | 'loading' | 'ready' | 'failed'>('connecting')
   const [connectionHint, setConnectionHint] = useState<string>()
@@ -225,6 +231,7 @@ export function useInbox() {
           unlisted.current.delete(previousKey)
         }
       }
+      setReceipts(previous => previous.filter(item => item.messageId !== payment.messageId))
       if (markers.has(payment)) {
         current.current.delete(key)
         unlisted.current.delete(key)
@@ -348,6 +355,7 @@ export function useInbox() {
         }
         clearTimeout(timeout)
         reading = false
+        setReceipts(listed.filter(payment => markers.has(payment)))
         current.current = next
         setPayments([...next.values()])
         setUnreadable(skipped)
@@ -407,7 +415,7 @@ export function useInbox() {
   }, [])
 
   return {
-    payments, paymentKey: completed.current?.id, inboxStatus, liveFailed, unreadable,
+    payments, receipt: receipts[0], clearReceipt, paymentKey: completed.current?.id, inboxStatus, liveFailed, unreadable,
     creditReview: completed.current?.review, beginCredit, dismissCreditReminder,
     connectionHint: offline ? 'You may be offline. Check your internet connection, then connect your wallet.' : connectionHint,
     refresh: () => refresh.current(), finish
