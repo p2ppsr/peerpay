@@ -160,14 +160,13 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ onSend, walletReady = true })
             : 'Your payment may have gone through. Check wallet history and ask the recipient if it arrived.'}
         </Alert>
         <Button
-          variant='outlined' sx={{ minHeight: 44 }}
-          aria-label='I checked wallet history for this payment'
+          variant='outlined' sx={{ minHeight: 44, textWrap: 'balance' }}
           onClick={() => {
             clearForm()
             setReview(storedReview(pending.clear(review.marker)))
           }}
         >
-          I checked wallet history
+          I checked wallet history for this payment
         </Button>
       </Box>
     )

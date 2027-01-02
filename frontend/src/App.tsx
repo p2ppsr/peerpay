@@ -231,13 +231,12 @@ const App: React.FC = () => {
               ref={returnUnconfirmed.outcome ? focusOutcome : undefined} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
               <AlertTitle>Check your return</AlertTitle>
               {returnUnconfirmed.outcome ?? 'Your return may have gone through.'} Check wallet history and ask the sender if it arrived.
-              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
-                aria-label='I checked wallet history for this return'
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44, maxWidth: '100%', textWrap: 'balance' }}
                 onClick={() => {
                   setReturnUnconfirmed(storedReturn(pendingReturn.clear(returnUnconfirmed.marker)))
                   document.getElementById('incoming-payments')?.focus()
                 }}>
-                I checked wallet history
+                I checked wallet history for this return
               </Button>
             </Alert>
           )}
