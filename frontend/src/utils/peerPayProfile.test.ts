@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LockingScript, Transaction, UnlockingScript, WalletClient } from '@bsv/sdk'
-import { MessageBoxClient } from '@bsv/message-box-client'
+import { decodePeerPayBody, MessageBoxClient } from '@bsv/message-box-client'
 import { installWalletSession } from './walletSession.fixture'
 
 const first = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
@@ -53,7 +53,8 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
   const create = vi.spyOn(WalletClient.prototype, 'createAction').mockImplementation(async args => {
     proposals.push(identity)
     const source = new Transaction()
-    source.addOutput({ satoshis: 5001, lockingScript: LockingScript.fromHex('51') })
+    const total = (args.outputs ?? []).reduce((sum, output) => sum + output.satoshis, 0)
+    source.addOutput({ satoshis: total + 1, lockingScript: LockingScript.fromHex('51') })
     template = new Transaction()
     template.addInput({
       sourceTransaction: source, sourceOutputIndex: 0, unlockingScript: UnlockingScript.fromHex('51')
@@ -82,7 +83,7 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
     }
     throw new Error('Unexpected payment')
   }
-  return { create, sign, abort, live, http, proposals, run }
+  return { create, sign, abort, live, http, proposals, run, send: () => sendPayment(payment) }
 }
 
 it.each([
@@ -189,3 +190,31 @@ for (const kind of ['send', 'return'] as const) {
     expect(http).not.toHaveBeenCalled()
   })
 }
+
+// Exercise the hosted sender twice against synthetic wallet sessions. A fee
+// notice must use the wallet that funded its transaction and never authorize
+// another payment, even if the relay rejects that notice.
+it('keeps each hosted fee notice with its funding session and the original payment', async () => {
+  const { live, http, create, sign, send } = await fixture(hosted, 'never')
+  live.mockResolvedValue({ status: 'success', messageId: 'fixture' })
+  http.mockRejectedValue(new Error('Notice declined by fixture relay'))
+  await send()
+  await send()
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(sign).toHaveBeenCalledTimes(2)
+  expect(live).toHaveBeenCalledTimes(2)
+  expect(http).toHaveBeenCalledTimes(2)
+  expect(http.mock.contexts[0]).not.toBe(http.mock.contexts[1])
+  for (const [index, [notice]] of http.mock.calls.entries()) {
+    const [delivery] = live.mock.calls[index]
+    expect(delivery.recipient).toBe(second)
+    expect(notice.recipient).not.toBe(delivery.recipient)
+    expect(delivery.maximumPayment).toBe(0)
+    expect(notice.maximumPayment).toBe(0)
+    const paymentToken = decodePeerPayBody(delivery.body)
+    const feeToken = decodePeerPayBody(notice.body)
+    expect(paymentToken).toMatchObject({ amount: 5000, outputIndex: 0 })
+    expect(feeToken).toMatchObject({ amount: 103301, outputIndex: 1 })
+    expect(feeToken.transaction).toEqual(paymentToken.transaction)
+  }
+})
