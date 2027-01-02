@@ -22,7 +22,7 @@ interface PaymentListProps {
   beginCredit: (payment: IncomingPayment, checked: boolean) => string | ((error: unknown, returning: boolean) => void)
   onBusy: (busy: boolean) => void
   onReturnNotice: (notice?: string) => void
-  onReturnUnconfirmed: (marker: string) => void
+  onReturnUnconfirmed: (review: { marker: string; outcome?: string }) => void
   returningDisabled: boolean
   isBulkAccepting: boolean
 }
@@ -79,7 +79,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
     if (action === 'reject') onReturnNotice()
     const attempt = action === 'reject' ? pendingReturn.begin() : undefined
     if (attempt && !attempt.marker) {
-      if (attempt.pending) onReturnUnconfirmed(attempt.pending)
+      if (attempt.pending) onReturnUnconfirmed({ marker: attempt.pending })
       else toast.error('Nothing returned. Allow site storage so PeerPay can flag an interrupted return.')
       return
     }
@@ -122,13 +122,14 @@ const PaymentList: React.FC<PaymentListProps> = ({
       }
       if (credited && attempt?.marker) {
         const refusal = creationRefusal(error, 'return')
+        const received = formatSatoshis(payment.token.amount)
+        const intended = formatSatoshis(payment.token.amount - returnDeduction)
+        const outcome = `You received ${received}. Your return of ${intended}`
         if (refusal) {
           pendingReturn.clear(attempt.marker)
-          const received = formatSatoshis(payment.token.amount)
-          const intended = formatSatoshis(payment.token.amount - returnDeduction)
-          onReturnNotice(`You received ${received}. Your return of ${intended} was not sent. ${refusal}`)
+          onReturnNotice(`${outcome} was not sent. ${refusal}`)
         } else {
-          onReturnUnconfirmed(attempt.marker)
+          onReturnUnconfirmed({ marker: attempt.marker, outcome: `${outcome} may have gone through.` })
         }
       } else {
         if (attempt?.marker) pendingReturn.clear(attempt.marker)

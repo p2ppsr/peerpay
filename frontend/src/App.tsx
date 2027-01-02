@@ -23,6 +23,10 @@ export interface SentPayment {
 }
 
 const pendingReturn = pendingReview('return')
+// Keep credited and attempted amounts only in this view. A restored marker
+// (or one from a different tab) cannot prove which payment was credited.
+const storedReturn = (marker: string | null): { marker: string; outcome?: string } | null =>
+  marker ? { marker } : null
 const focusOutcome = (node: HTMLElement | null) => node?.focus()
 
 const App: React.FC = () => {
@@ -31,7 +35,7 @@ const App: React.FC = () => {
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
   const [returnNotice, setReturnNotice] = useState<string>()
-  const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
+  const [returnUnconfirmed, setReturnUnconfirmed] = useState(() => storedReturn(pendingReturn.read()))
   const ready = payments.filter(p => paymentKey && !creditReview?.has(paymentKey(p)))
   const listed = new Set(paymentKey ? payments.map(paymentKey) : [])
   const reminders = [...(creditReview ?? [])].flatMap(([key, state]) =>
@@ -223,12 +227,16 @@ const App: React.FC = () => {
             </Box>
           )}
           {returnUnconfirmed && (
-            <Alert severity='warning' sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+            <Alert key={returnUnconfirmed.marker} severity='warning' tabIndex={-1}
+              ref={returnUnconfirmed.outcome ? focusOutcome : undefined} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
               <AlertTitle>Check your return</AlertTitle>
-              Your return may have gone through. Check wallet history and ask the sender if it arrived.
+              {returnUnconfirmed.outcome ?? 'Your return may have gone through.'} Check wallet history and ask the sender if it arrived.
               <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
                 aria-label='I checked wallet history for this return'
-                onClick={() => setReturnUnconfirmed(pendingReturn.clear(returnUnconfirmed))}>
+                onClick={() => {
+                  setReturnUnconfirmed(storedReturn(pendingReturn.clear(returnUnconfirmed.marker)))
+                  document.getElementById('incoming-payments')?.focus()
+                }}>
                 I checked wallet history
               </Button>
             </Alert>
