@@ -1,4 +1,4 @@
-import { HTTPWalletJSON, WalletClient } from '@bsv/sdk'
+import { HTTPWalletJSON, HTTPWalletWire, WalletClient, WalletWireTransceiver } from '@bsv/sdk'
 
 // HTTPWalletJSON reconstructs plain and low-funds errors, dropping extra
 // fields. Do not treat a reply containing transaction data as a clean
@@ -23,9 +23,15 @@ async function preserveReview(response: Response): Promise<Response> {
   const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw unknown
   const fields = ['code', 'message', 'name']
-  if (data.code === 7) {
+  if (data.message !== undefined && typeof data.message !== 'string') throw unknown
+  if (response.status === 409) {
+    if (data.code !== 'WALLET_SESSION_CHANGED' || (data.name !== undefined && data.name !== 'WalletSessionError')) throw unknown
+  } else if (data.code === 7) {
     fields.push('isError', 'totalSatoshisNeeded', 'moreSatoshisNeeded')
-    if (data.isError !== true) throw unknown
+    if (data.isError !== true || (data.name !== undefined && data.name !== 'WERR_INSUFFICIENT_FUNDS')) throw unknown
+  } else {
+    const supported = ['ERR_PERMISSION_DENIED', 'WERR_UNAUTHORIZED', 'WERR_INSUFFICIENT_FUNDS']
+    if (!supported.includes(data.code) || (data.name !== undefined && data.name !== 'Error' && data.name !== data.code)) throw unknown
   }
   if (Object.keys(data).some(key => !fields.includes(key))) throw unknown
 
@@ -36,8 +42,8 @@ async function preserveReview(response: Response): Promise<Response> {
 // Bind only this payment to the already selected HTTP transport. Keep
 // discovery, the inbox, other substrates and the global fetch unchanged.
 export function paymentTransport(client: WalletClient): WalletClient {
-  const provider = client.substrate
-  if (!(provider instanceof HTTPWalletJSON)) return client
+  const provider = client.substrate instanceof WalletWireTransceiver ? client.substrate.wire : client.substrate
+  if (!(provider instanceof HTTPWalletJSON || provider instanceof HTTPWalletWire)) return client
   const request = provider.httpClient.bind(provider)
   const guarded: typeof fetch = async (url, init) => {
     const response = await request(url, init)
@@ -47,5 +53,9 @@ export function paymentTransport(client: WalletClient): WalletClient {
     }
     return response
   }
-  return new WalletClient(new HTTPWalletJSON(provider.originator, provider.baseUrl, guarded), client.originator)
+  // The SDK pairs a local wire session with its wallet's JSON bridge.
+  const scoped = provider instanceof HTTPWalletWire
+    ? new WalletWireTransceiver(new HTTPWalletWire(provider.originator, provider.baseUrl, guarded))
+    : new HTTPWalletJSON(provider.originator, provider.baseUrl, guarded)
+  return new WalletClient(scoped, client.originator)
 }
