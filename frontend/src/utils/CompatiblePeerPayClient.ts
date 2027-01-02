@@ -4,26 +4,38 @@ import {
 } from '@bsv/message-box-client'
 import { normalizePaymentTransaction } from './paymentTransaction'
 
-// Upgrade older BEEF at the decrypted message boundary, before the SDK records
+// Normalize historical envelopes at the decrypted message boundary, before the SDK records
 // its source and again when it rereads the authenticated notice on acceptance.
 // Never clone the message itself. Its object identity ties it to its relay.
 function normalizeLegacyNotice(message: PeerMessage) {
   try {
     const body = typeof message.body === 'string' ? JSON.parse(message.body) : message.body
-    const raw = body?.transaction
-    // The BEEF v1/v2 prefix can arrive as bytes or base64. Validate the full
-    // body with the SDK before converting either. Atomic envelopes pass through.
-    if (!raw || (typeof raw === 'string' ? !/^(AQ|Ag)C\+7/.test(raw) :
-        (raw[0] !== 1 && raw[0] !== 2) || raw[1] !== 0 || raw[2] !== 0xbe || raw[3] !== 0xef)) return
     const bytes = decodePeerPayBody(body).transaction
-    const { transaction } = normalizePaymentTransaction(bytes)
-    message.body = { ...body, transaction }
+    const normalized = normalizePaymentTransaction(bytes)
+    if (normalized.format === 'legacy-converted') {
+      message.body = { ...body, transaction: normalized.transaction }
+    }
   } catch {
     // Keep malformed notices intact for the normal parser and validation.
   }
 }
 
 export class CompatiblePeerPayClient extends PeerPayClient {
+  // Scope local display receipts to this wallet. BRC-100 exposes both test
+  // chains as testnet. Use the same explicit chain reader as the SDK if set.
+  readonly receiptNetwork: () => Promise<string>
+
+  constructor(options: ConstructorParameters<typeof PeerPayClient>[0]) {
+    super(options)
+    this.receiptNetwork = async () => {
+      const { network } = await options.walletClient.getNetwork({}, options.originator)
+      const chain = await options.currentNetwork?.()
+      if (network === 'mainnet' && (chain === undefined || chain === 'main')) return 'main'
+      if (network === 'testnet' && (chain === undefined || chain === 'test' || chain === 'ttn')) return chain ?? 'testnet'
+      throw new Error('Wallet network unavailable or inconsistent.')
+    }
+  }
+
   protected override async readInboxPage(box: string, args: IncomingPaymentPageOptions) {
     const page = await super.readInboxPage(box, args)
     if (box === STANDARD_PAYMENT_MESSAGEBOX) {

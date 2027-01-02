@@ -1,13 +1,14 @@
 import React, { useState } from 'react'
-import { Alert, Container, Typography, Box, LinearProgress, Button, CircularProgress, Paper } from '@mui/material'
+import { Alert, AlertTitle, Container, Typography, Box, LinearProgress, Button, CircularProgress, Paper } from '@mui/material'
 import PaymentForm from './components/PaymentForm'
-import PaymentList from './components/PaymentList'
+import PaymentList, { PaymentReference } from './components/PaymentList'
 import RecentlySentList from './components/RecentlySentList'
 
 import './App.scss'
 import { toast } from 'react-toastify'
 
-import { pendingReview } from './utils/paymentReview'
+import constants from './utils/constants'
+import { AlreadyReceived, pendingReview, WalletNetworkError } from './utils/paymentReview'
 import { useInbox } from './utils/useInbox'
 import SatoshiAmount from './components/SatoshiAmount'
 import { acceptIncomingPayment } from './utils/paymentCompatibility'
@@ -22,15 +23,42 @@ export interface SentPayment {
 }
 
 const pendingReturn = pendingReview('return')
+// Keep credited and attempted amounts only in this view. A restored marker
+// (or one from a different tab) cannot prove which payment was credited.
+const storedReturn = (marker: string | null): { marker: string; outcome?: string } | null =>
+  marker ? { marker } : null
+const focusOutcome = (node: HTMLElement | null) => node?.focus()
 
 const App: React.FC = () => {
-  const { payments, inboxStatus, liveFailed, unreadable, refresh, finish } = useInbox()
+  const { payments, receipt, clearReceipt, paymentKey, creditReview, beginCredit, dismissCreditReminder, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
+  const walletReady = inboxStatus !== 'connecting' && inboxStatus !== 'disconnected'
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
-  const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
+  const [returnNotice, setReturnNotice] = useState<string>()
+  const [returnUnconfirmed, setReturnUnconfirmed] = useState(() => storedReturn(pendingReturn.read()))
+  const ready = payments.filter(p => paymentKey && !creditReview?.has(paymentKey(p)))
+  const listed = new Set(paymentKey ? payments.map(paymentKey) : [])
+  const reminders = [...(creditReview ?? [])].flatMap(([key, state]) =>
+    !listed.has(key) && state !== 'reviewed' ? [key] : [])
+  const showEmptyInbox = !returnNotice && !receipt && !reminders.length && inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
   const [bulkAccepting, setBulkAccepting] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const checkWallet = async () => {
+    if (!receipt || checking || bulkAccepting || rowBusy) return
+    setChecking(true)
+    try {
+      await clearReceipt(receipt)
+      toast.info('Already received. The notice was cleared.')
+    } catch (error) {
+      toast.error(error instanceof WalletNetworkError
+        ? error.message
+        : 'Couldn’t verify this receipt. Check your wallet history. No money moved.')
+    } finally {
+      setChecking(false)
+    }
+  }
 
-  const totalIncomingAmount = payments.reduce((sum, payment) => {
+  const totalIncomingAmount = ready.reduce((sum, payment) => {
     const amount = Number(payment.token.amount)
     return sum + (Number.isFinite(amount) ? amount : 0)
   }, 0)
@@ -48,27 +76,44 @@ const App: React.FC = () => {
     refresh()
   }
   const handleAcceptAll = async () => {
-    if (!payments.length || rowBusy || bulkAccepting) return
+    if (!ready.length || rowBusy || bulkAccepting) return
     setBulkAccepting(true)
     reportTelemetryEvent('payments.bulk_accept_started', {
       surface: 'inbox',
-      context: { paymentCount: payments.length }
+      context: { paymentCount: ready.length }
     })
+    let prior = 0
     const results: Array<{ ok: boolean }> = []
-    for (const p of payments) {
+    for (const p of ready) {
+      const onFailure = beginCredit(p)
+      if (typeof onFailure === 'string') {
+        toast.error(onFailure)
+        break
+      }
       try {
         await acceptIncomingPayment(p)
         finish(p)
         results.push({ ok: true })
       } catch (e) {
+        if (e instanceof AlreadyReceived) {
+          finish(p)
+          prior++
+          continue
+        }
+        onFailure(e)
+        if (e instanceof WalletNetworkError) {
+          toast.error(e.message)
+          break
+        }
         reportTelemetryError('payment.accept_failed', e, { surface: 'inbox', tags: ['mode:bulk'] })
         results.push({ ok: false })
       }
     }
     const accepted = results.filter(r => r.ok).length
     const failed = results.length - accepted
+    if (prior) toast.info(`${prior} already received. No money was added again.`)
     if (accepted) toast.success(`Accepted ${accepted} payment${accepted !== 1 ? 's' : ''}.`)
-    if (failed) toast.error(`${failed} payment${failed !== 1 ? 's' : ''} unconfirmed. Check wallet history before trying again.`)
+    if (failed) toast.error(`Check wallet history for ${failed} ${failed === 1 ? 'payment. It' : 'payments. They'} may already be there.`)
     reportTelemetryEvent('payments.bulk_accept_finished', {
       surface: 'inbox',
       severity: failed ? 'warn' : 'info',
@@ -78,31 +123,75 @@ const App: React.FC = () => {
   }
 
   return (
-    <Container maxWidth='sm' className='peerpay-app'>
+    <Container component='main' maxWidth='sm' className='peerpay-app'>
       <Box className='peerpay-shell'>
         <Box className='peerpay-hero'>
-          <img className='peerpay-logo' src='/PeerPay.png' alt='PeerPay' />
-          <Typography className='peerpay-subtitle'>Simple Peer-to-peer Payments</Typography>
+          <Typography variant='inherit' component='h1'><img className='peerpay-logo' src='/PeerPay.png' alt='PeerPay' /></Typography>
+          <Typography className='peerpay-subtitle'>
+            {constants.networkPreset === 'teratestnet' ? 'Terra test network · Test payments only' : 'Simple Peer-to-peer Payments'}
+          </Typography>
         </Box>
 
         <Paper className='peerpay-panel' sx={{ p: { xs: 2, sm: 2.5 } }}>
-          <PaymentForm onSend={handlePaymentSent} />
+          <PaymentForm onSend={handlePaymentSent} walletReady={walletReady} />
+          {inboxStatus === 'connecting' && <Typography role='status'>Connecting to your wallet…</Typography>}
+          {inboxStatus === 'disconnected' && (
+            <Box sx={{ display: 'grid', gap: 1.5 }}>
+              <Typography component='h2' variant='h6'>Connect your wallet</Typography>
+              <Typography role='status' color='text.secondary'>
+                {connectionHint ?? 'Open and unlock your wallet, then allow PeerPay to identify your wallet for payments.'}
+              </Typography>
+              <Button variant='contained' sx={{ minHeight: 48 }} onClick={refresh}>Connect wallet</Button>
+            </Box>
+          )}
         </Paper>
 
         {recentlySent.length > 0 && (
           <Paper className='peerpay-panel peerpay-section'>
             <Typography variant='h6' component='h2' className='peerpay-section-title'>
-              Recently Sent
+              Submitted this session
             </Typography>
             <RecentlySentList payments={recentlySent} />
           </Paper>
         )}
 
-        <Paper className='peerpay-panel peerpay-section'>
-          <Typography variant='h6' component='h2' className='peerpay-section-title'>
+        <Paper hidden={!walletReady && !returnUnconfirmed && !returnNotice} className='peerpay-panel peerpay-section'>
+          <Typography id='incoming-payments' tabIndex={-1} variant='h6' component='h2' className='peerpay-section-title'>
             Incoming Payments
           </Typography>
-          {payments.length > 1 && (
+          {returnNotice && (
+            <Alert severity='info' tabIndex={-1} ref={focusOutcome} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+              {returnNotice}
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
+                onClick={() => {
+                  setReturnNotice(undefined)
+                  document.getElementById('incoming-payments')?.focus()
+                }}>
+                Dismiss
+              </Button>
+            </Alert>
+          )}
+          {receipt && !returnUnconfirmed && inboxStatus === 'ready' && (
+            <Alert role='status' severity='info' sx={{ mb: 2 }}>
+              {!payments.length && !unreadable && !liveFailed && 'No incoming payments to accept. '}
+              Check an earlier <SatoshiAmount amount={receipt.token.amount} /> payment to clear its notice. No money will move.
+              <PaymentReference payment={receipt} />
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', m: 1, minHeight: 44 }}
+                disabled={checking || rowBusy || bulkAccepting} onClick={checkWallet}>
+                {checking ? 'Checking…' : 'Check wallet'}
+              </Button>
+            </Alert>
+          )}
+          {reminders.length > 0 && inboxStatus === 'ready' && (
+            <Alert severity='warning' sx={{ mb: 2 }}>
+              An earlier payment may already be in your wallet. Check wallet history before taking further action.
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
+                onClick={() => dismissCreditReminder(reminders)}>
+                Dismiss reminder
+              </Button>
+            </Alert>
+          )}
+          {ready.length > 1 && (
             <Box
               sx={{
                 display: 'flex',
@@ -115,7 +204,7 @@ const App: React.FC = () => {
             >
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
                 <Typography variant='body2' color='text.secondary' component='span'>
-                  {payments.length} payment{payments.length !== 1 ? 's' : ''} • Total
+                  {ready.length} payment{ready.length !== 1 ? 's' : ''} • Total
                 </Typography>
                 <Box className='amount-inline amount-inline-total'>
                   <SatoshiAmount amount={totalIncomingAmount} />
@@ -125,24 +214,30 @@ const App: React.FC = () => {
                 variant='contained'
                 color='primary'
                 onClick={handleAcceptAll}
-                disabled={bulkAccepting || rowBusy}
+                disabled={checking || bulkAccepting || rowBusy}
                 sx={{ minHeight: 44 }}
               >
                 {bulkAccepting ? (
                   <>
-                    <CircularProgress size={16} color='inherit' sx={{ mr: 1 }} />
+                    <CircularProgress aria-hidden size={16} color='inherit' sx={{ mr: 1 }} />
                     Accepting...
                   </>
-                ) : `Accept All (${payments.length})`}
+                ) : `Accept All (${ready.length})`}
               </Button>
             </Box>
           )}
           {returnUnconfirmed && (
-            <Alert severity='warning' sx={{ mb: 2 }} onClose={() => {
-              pendingReturn.set(false)
-              setReturnUnconfirmed(false)
-            }}>
-              Payment accepted. The return is unconfirmed. Check wallet history before sending again.
+            <Alert key={returnUnconfirmed.marker} severity='warning' tabIndex={-1}
+              ref={returnUnconfirmed.outcome ? focusOutcome : undefined} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+              <AlertTitle>Check your return</AlertTitle>
+              {returnUnconfirmed.outcome ?? 'Your return may have gone through.'} Check wallet history and ask the sender if it arrived.
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44, maxWidth: '100%', textWrap: 'balance' }}
+                onClick={() => {
+                  setReturnUnconfirmed(storedReturn(pendingReturn.clear(returnUnconfirmed.marker)))
+                  document.getElementById('incoming-payments')?.focus()
+                }}>
+                I checked wallet history for this return
+              </Button>
             </Alert>
           )}
           {inboxStatus === 'loading' && (
@@ -160,14 +255,18 @@ const App: React.FC = () => {
               </Box>
             </Alert>
           )}
-          {((inboxStatus === 'ready' && !liveFailed && !unreadable) || payments.length > 0) && (
+          {paymentKey && (showEmptyInbox || payments.length > 0) && (
             <PaymentList
               payments={payments}
+              paymentKey={paymentKey}
               onUpdatePayments={finish}
+              creditReview={creditReview}
+              beginCredit={beginCredit}
               onBusy={setRowBusy}
-              onReturnUnconfirmed={() => setReturnUnconfirmed(true)}
-              returningDisabled={returnUnconfirmed}
-              isBulkAccepting={bulkAccepting || rowBusy}
+              onReturnNotice={setReturnNotice}
+              onReturnUnconfirmed={setReturnUnconfirmed}
+              returningDisabled={!!returnUnconfirmed}
+              isBulkAccepting={checking || bulkAccepting || rowBusy}
             />
           )}
         </Paper>

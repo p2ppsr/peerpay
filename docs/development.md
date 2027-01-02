@@ -20,6 +20,13 @@ For camera scanning, use HTTPS or loopback localhost with browser camera permiss
 
 There are two independent npm projects, not an npm workspace. `frontend/package-lock.json` controls the app; the root lockfile controls deployment tooling. `npm ci` installs exactly the appropriate lockfile instead of resolving a new dependency set.
 
+The root SDK `^2.5.0` and Toolbox client `2.12.0` overrides apply to the historical
+CARS/LARS CLI dependency tree. They do not select the SDK bundled into the wallet
+application. The workflow verifies from `frontend/`, then explicitly runs
+`npm ci --prefix frontend` before the CARS build and rejects changes to the app's
+manifest or lock. Inspect `frontend/package-lock.json` when qualifying the app,
+and qualify the published SDK pin with the app's frozen lock.
+
 | Tool/package | Role in this repository |
 | --- | --- |
 | React 18 / ReactDOM | Component state/effects and root rendering. |
@@ -34,7 +41,11 @@ There are two independent npm projects, not an npm workspace. `frontend/package-
 | `react-toastify` | Outcome notifications. |
 | `@p2ppsr/lars` / `@p2ppsr/cars-cli` | Root local/cloud orchestration. |
 
-The frontend pins `@babbage/go` and scopes an SDK override to its funding dependency, `satoshi-shop-client`. Vite resolves both CommonJS and ES module consumers to the same SDK entry. [Funding tests](../frontend/src/utils/fundingCompatibility.test.ts) exercise the shop’s RPC, internalization and acknowledgement paths using a local transport stub. The [wallet request test](../frontend/src/utils/ActualFee.test.ts) guards the amount displayed to a customer against the real production adapter’s unsigned proposal.
+The frontend pins `@babbage/go` to `0.1.22`. Its funding dependency `satoshi-shop-client` resolves to `2.0.8` and supports the pinned SDK directly. Vite resolves both CommonJS and ES module consumers to the same SDK entry. [Funding tests](../frontend/src/utils/fundingCompatibility.test.ts) exercise the shop’s RPC, internalization and acknowledgement paths using a local transport stub. The [wallet request test](../frontend/src/utils/ActualFee.test.ts) guards the amount displayed to a customer against the real production adapter’s unsigned proposal.
+
+The [session tests](../frontend/src/utils/peerPayProfile.test.ts) submit two synthetic hosted payments and reject both fee notifications. Each notice must reference its own payment and forbid extra relay charges. A failed fee notification must never start another payment.
+
+PeerPay shows low funds in the existing payment form. It disables Go’s funding dialog and automatic retries. A confirmed incoming credit remains credited even when the separate return fails. A contradictory response, an interruption or a missing result leaves the reminder in place. The [transport tests](../frontend/src/utils/reviewedTransport.test.ts) exercise HTTP, HTTPS and local Wallet Wire session binding through the SDK using isolated replies.
 
 From `frontend/`:
 
@@ -55,7 +66,7 @@ There is no documented `.env` interface in the current app. Configuration is in 
 
 | Location | Setting |
 | --- | --- |
-| [constants.ts](../frontend/src/utils/constants.ts) | Message Box host; local/staging and production branches currently use the same public URL. |
+| [constants.ts](../frontend/src/utils/constants.ts) | Message Box host and network preset. Production and localhost default to mainnet. Staging hostnames select the Terra test network. |
 | [peerPayClient.ts](../frontend/src/utils/peerPayClient.ts) | Wallet/client composition, logging disabled, wallet-unavailable title. |
 | [telemetry.ts](../frontend/src/utils/telemetry.ts) | Usercom endpoint, source name, queue/sanitization policy. |
 | [vite.config.mjs](../frontend/vite.config.mjs) | Port, dev-server exposure, output directory `build`. |

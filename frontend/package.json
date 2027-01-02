@@ -1,14 +1,14 @@
 {
   "name": "peerpay-react",
   "description": "Peer-to-peer payments.",
-  "version": "0.1.58",
+  "version": "0.1.59",
   "type": "module",
   "private": true,
   "dependencies": {
-    "@babbage/go": "0.1.20",
+    "@babbage/go": "0.1.22",
     "@bsv/identity-react": "4.0.0",
-    "@bsv/message-box-client": "2.10.0",
-    "@bsv/sdk": "4.4.0",
+    "@bsv/message-box-client": "2.11.0",
+    "@bsv/sdk": "4.6.0",
     "@bsv/uhrp-react": "2.0.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
@@ -55,10 +55,5 @@
     "typescript": "^7.0.2",
     "vite": "^8.2.1",
     "vitest": "^4.1.10"
-  },
-  "overrides": {
-    "satoshi-shop-client": {
-      "@bsv/sdk": "$@bsv/sdk"
-    }
   }
 }

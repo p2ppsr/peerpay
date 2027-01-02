@@ -29,7 +29,7 @@ This repository contains an application, not a published React component package
 - **Wallet-backed application data:** save encrypted contacts using wallet outputs and baskets instead of a PeerPay user database.
 - **Resilient UI:** preserve failed inbox rows, process bulk acceptance sequentially, use integer satoshis, and report bounded operational telemetry.
 
-PeerPay does not implement a wallet, Message Box server, certificate issuer, or overlay service. It consumes those capabilities. Its “Recently Sent” list holds the last five sends in memory; it is not a durable payment ledger. There is no invoice, request-payment, fiat-conversion, or confirmation-tracking UI.
+PeerPay does not implement a wallet, Message Box server, certificate issuer, or overlay service. It consumes those capabilities. “Submitted this session” shows up to five sends in memory, including the platform fee where applicable. Check wallet history for the final debit and ask the recipient to confirm acceptance. There is no invoice, request-payment, fiat-conversion, or confirmation-tracking UI.
 
 ## Quick start
 
@@ -44,7 +44,7 @@ npm run dev
 
 Open **http://localhost:5173** in your wallet-compatible browser environment. The dev server uses that exact port and fails if it is occupied. For example, Metanet Desktop/Mobile can host the app with a wallet bridge; a browser without a reachable wallet can render the UI but cannot complete the payment workflow. Follow your wallet's setup and permission prompts.
 
-The frontend needs no `.env` file or private key in source. **Localhost is not a sandbox:** [constants.ts](frontend/src/utils/constants.ts) selects `https://messagebox.babbage.systems` for both local and production use, and the checked-in LARS/CARS configurations use mainnet. Opening the app initializes wallet/inbox activity and telemetry. Use dedicated demo wallets, a small agreed payment amount, and funds for any wallet/service fees. See [demo preparation](docs/demo.md#prepare-the-demo).
+The frontend needs no `.env` file or private key in source. **Localhost is not a sandbox:** [constants.ts](frontend/src/utils/constants.ts) selects `https://messagebox.babbage.systems` for both local and production use, and the checked-in LARS/CARS configurations use mainnet. A hostname beginning with `staging.` or `staging-` selects the [Terra test network and its staging relay](docs/concepts/messaging-and-overlays.md). Opening the app initializes wallet/inbox activity and telemetry. Use dedicated demo wallets, a small agreed payment amount, and funds for any wallet/service fees. See [demo preparation](docs/demo.md#prepare-the-demo).
 
 From `frontend/`, validate your checkout:
 
@@ -122,7 +122,37 @@ deployment-info.json       Frontend-only LARS/CARS configuration
 package-lock.json          Separate orchestration dependency lockfile
 ```
 
-The frontend `0.1.58` lockfile resolves SDK `4.4.0`, Message Box client `2.10.0`, Identity React `4.0.0`, UHRP React `2.0.0` and Babbage Go `0.1.20`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
+The frontend `0.1.59` lockfile resolves SDK `4.6.0`, Message Box client `2.11.0`, Identity React `4.0.0`, UHRP React `2.0.0`, Babbage Go `0.1.22` and Satoshi Shop client `2.0.8`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
+
+### Payment profile affinity and receipt cleanup
+
+Consequential sends, accepts and returns now require the optional provider-negotiated
+`WalletClient.bindSession` extension. The original relay client and authenticated
+envelope bindings are retained, while wallet actions and relay authentication use
+the same scoped profile. Ordinary identity and inbox reads remain available to
+legacy wallets. An unsupported provider gives a reconnect-and-review instruction
+before a payment is requested. Never retry a scoped failure through an unbound
+wallet, and retain original-payment review after any action may have taken effect.
+
+If the session expires while a successful credit or acknowledgement is returning,
+PeerPay binds the same reviewed profile once to verify and finish acknowledgement.
+It never repeats the wallet import or creates a return during that refresh. A
+different profile cannot use the original payment's refresh.
+
+SDK `4.6.0` supplies the optional session extension. Supporting wallet providers
+must enforce it through their concrete profile wallet and permission layer.
+Message Box client `2.11.0` keeps the original authenticated notice and conditionally
+acknowledges its delivery revision. Clearing a recovered notice independently checks
+the wallet credit first. Checking that receipt never imports it again or starts a return.
+
+Before deployment, upgrade every configured relay replica and apply its delivery
+revision migration. Qualify stale-revision refusal, replacement retention, legacy
+clients and rollback. Never fall back to deleting by ID after a conditional refusal.
+This frontend's merge deploys the app, so complete that relay qualification first.
+
+Automatic receipt cleanup refuses self-payments or merged outgoing history when
+the wallet cannot independently prove the received output's ownership. The notice
+and funds stay intact. Check the original wallet history before any further action.
 
 ## Reuse and contribution
 

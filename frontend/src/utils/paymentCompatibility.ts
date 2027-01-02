@@ -11,18 +11,12 @@ export function prepareIncomingPayment(payment: IncomingPayment): {
   format: PaymentTransactionFormat
 } {
   const normalized = normalizePaymentTransaction(payment.token.transaction)
-  // Keep the authenticated relay binding held by the client on the original object.
-  if (normalized.transaction === payment.token.transaction) return { payment, format: normalized.format }
-  return {
-    format: normalized.format,
-    payment: {
-      ...payment,
-      token: {
-        ...payment.token,
-        transaction: normalized.transaction
-      }
-    }
+  // The SDK binds both objects to the authenticated relay before presentation.
+  // Normally the notice is already normalized. Preserve both keys for direct callers too.
+  if (normalized.transaction !== payment.token.transaction) {
+    payment.token.transaction = normalized.transaction
   }
+  return { payment, format: normalized.format }
 }
 
 function assertPaymentAccepted(result: unknown): void {

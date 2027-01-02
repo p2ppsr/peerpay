@@ -57,6 +57,8 @@ An incoming envelope includes `messageId`, `sender`, and `token`. The token carr
 
 PeerPay’s [acceptance wrapper](../../frontend/src/utils/paymentCompatibility.ts) requires `paymentResult.accepted === true`. It passes the SDK’s original payment object back for review. The [message adapter](../../frontend/src/utils/CompatiblePeerPayClient.ts) normalizes supported legacy BEEF at the decrypted notice boundary so listing and a fresh read agree.
 
+If the wallet explicitly refuses the first unsigned payment proposal, PeerPay reports that the payment was not approved. Refusing a return keeps the original credit. If the wallet disconnects, times out or fails during signing, check the original wallet before trying again.
+
 Wallet credit and relay acknowledgement are separate. A recent completion marker can hide a repeated notification in the same browser. If a send loses its response, check the original wallet and recipient before considering a new payment.
 
 <a id="reject-is-a-policy-not-an-undo"></a>
@@ -73,6 +75,10 @@ The current [reject wrapper](../../frontend/src/utils/paymentCompatibility.ts) f
 The 1,000-sat deduction and 1,000-sat minimum refund are current library/application policy, not a blockchain rule or a promise about actual miner fees. At 2,000 sats the refund request is 1,000 sats. The returned payment is a new message that the original sender may need to accept.
 
 A return of a 5,000-sat payment sends 4,000 sats back. The wallet credits 5,000 sats and returns 4,000, leaving 1,000 sats before wallet fees. Cancel the review to leave the notice untouched.
+
+PeerPay tracks incoming rows by sender and transaction output. If a different payment replaces one under review, the dialog closes. Check the updated inbox and choose the payment again. A refreshed proof for the same output and amount keeps the review open.
+
+PeerPay rechecks the connected profile and network before asking the wallet to send, accept or return funds. If you switch profiles after accepting a payment, PeerPay stops before requesting the return. Reload with the intended profile and check its history.
 
 The app records the credit before sending a return. If confirmation is lost, check wallet history and the original sender’s inbox before taking further action. A disappearing row alone cannot prove a return was received.
 

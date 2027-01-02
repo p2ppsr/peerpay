@@ -1,22 +1,6 @@
-interface Constants {
-  messageboxURL: string
-}
-
-let constants: Constants
-
-if (
-  window.location.host.startsWith("localhost")
-  || window.location.host.startsWith("staging")
-) {
-  // Local / Staging environment
-  constants = {
-    messageboxURL: 'https://messagebox.babbage.systems' // NO STAGING URL CURRENTLY: https://staging-messagebox.babbage.systems
-  }
-} else {
-  // Production environment
-  constants = {
-    messageboxURL: 'https://messagebox.babbage.systems'
-  }
-}
-
-export default constants
+// Use explicit staging hostname labels. Localhost still uses the public
+// mainnet service. Neither a query string nor a path can change the network.
+const staging = /^staging[.-]/i.test(window.location.hostname)
+export default staging
+  ? { messageboxURL: 'https://staging-messagebox.babbage.systems', networkPreset: 'teratestnet' as const }
+  : { messageboxURL: 'https://messagebox.babbage.systems', networkPreset: 'mainnet' as const }

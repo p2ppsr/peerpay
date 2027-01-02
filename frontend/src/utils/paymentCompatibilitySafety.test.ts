@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { LockingScript, Transaction } from '@bsv/sdk'
+import { Beef, LockingScript, Transaction } from '@bsv/sdk'
 const client = vi.hoisted(() => ({ acceptPayment: vi.fn(), rejectPayment: vi.fn(), sendPayment: vi.fn() }))
 vi.mock('./peerPayClient', () => ({ peerPayClient: client, sendReturn: client.sendPayment }))
 import { acceptIncomingPayment, rejectIncomingPayment } from './paymentCompatibility'
@@ -29,6 +29,25 @@ describe('retaining funds when accepting or returning a payment is unsafe', () =
     payment.token.transaction = transaction.toBEEF()
     await expect(acceptIncomingPayment(payment)).resolves.toBe('legacy-converted')
     expect(Transaction.fromAtomicBEEF(client.acceptPayment.mock.calls[0][0].token.transaction).id('hex')).toBe(transaction.id('hex'))
+  })
+  it.each(['plain', 'historical atomic'])('keeps a %s payment with a missing parent out of the wallet', async format => {
+    const partial = new Transaction()
+    partial.addInput({ sourceTXID: '11'.repeat(32), sourceOutputIndex: 0, unlockingScript: LockingScript.fromHex('51') })
+    partial.addOutput({ satoshis: 5000, lockingScript: LockingScript.fromHex('51') })
+    const payment = incoming(5000)
+    payment.token.transaction = partial.toBEEF(true)
+    if (format === 'historical atomic') {
+      const graph = new Beef()
+      graph.mergeTransaction(transaction)
+      graph.mergeTransaction(partial)
+      payment.token.transaction = [...partial.toAtomicBEEF(true).slice(0, 36), ...graph.toBinary()]
+    }
+    client.acceptPayment.mockResolvedValue({ paymentResult: { accepted: true } })
+    await expect(acceptIncomingPayment(payment)).rejects.toThrow('unsupported transaction')
+    await expect(rejectIncomingPayment(payment)).rejects.toThrow('unsupported transaction')
+    expect(client.acceptPayment).not.toHaveBeenCalled()
+    expect(client.sendPayment).not.toHaveBeenCalled()
+    expect(client.rejectPayment).not.toHaveBeenCalled()
   })
   it('does not fund a return from unrelated balance after a negative acceptance receipt', async () => {
     client.acceptPayment.mockResolvedValue({ paymentResult: { accepted: false } })

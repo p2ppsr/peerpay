@@ -6,9 +6,11 @@
 
 [App.tsx](../../frontend/src/App.tsx) coordinates the inbox, recent sends and bulk acceptance. `PaymentList` and Accept All share a busy state, so a row operation and bulk action cannot overlap. `PaymentForm` locks synchronously before awaiting a wallet call.
 
-[useInbox.ts](../../frontend/src/utils/useInbox.ts) merges unlisted live notices with the latest queue read. Late or timed-out reads cannot replace a newer success. A failed read preserves current rows and offers **Try again**. A failed listener has a separate warning even if listing succeeded. The app reads on reconnect, return to the foreground and once a minute while visible.
+[useInbox.ts](../../frontend/src/utils/useInbox.ts) merges unlisted live notices with the latest queue read. Late or timed-out reads cannot replace a newer success. A failed read preserves current rows and offers **Try again**. A failed listener has a separate warning even if listing succeeded. After wallet connection, the app reads on reconnect, return to the foreground and once a minute while visible. If wallet access fails or is interrupted, **Connect wallet** lets the user retry explicitly. With local storage available, reopening the page also waits for this action.
 
-Only an affirmative wallet credit creates a completion marker. A bounded local cache scopes opaque hashes by wallet, relay, sender, output index and transaction bytes. It can suppress a repeated notice across reloads, while a different transaction under the same ID stays visible. Clearing storage, changing devices or denying browser storage limits this protection. It does not coordinate concurrent wallet actions across devices or prove settlement.
+A newer proof for a pending payment can replace its earlier notice. The SDK still checks the reviewed notice against its original authenticated source before crediting it. Only an affirmative wallet credit creates a completion marker. In that browser, subsequent updates to transaction proofs leave the payment closed. A different payment with a reused delivery ID remains available.
+
+New local markers are scoped to the network and receiving identity. They hash the sender and the original transaction ID and output index. Older markers only match an exact envelope on the original relay. The browser retains up to 256 recent markers per scope. Clearing or denying storage, changing devices, or receiving a proof update for an older marker limits this protection. The cache cannot establish settlement or coordinate concurrent actions across devices.
 
 ## Partial failure is normal in a multi-service operation
 
@@ -16,7 +18,11 @@ Accept All processes the current list sequentially. Successful rows are removed 
 
 The app requires a positive wallet receipt before it removes a row or funds a return. It records the credit immediately. A return that loses its response leaves a warning to check wallet history before sending again.
 
-For uncertain sends and returns, the tab remembers only pending flags in sessionStorage. Reopening the tab after a reload shows the wallet-history check again when storage is available. Acknowledging the warning opens a blank form and never sends. Neither the flag nor the inbox cache replaces checking wallet history and the recipient’s actual receipt.
+PeerPay saves an opaque attempt marker before sending, accepting or returning. If site storage is unavailable, these actions stop before a wallet request. Send and return warnings apply across profiles in the same browser and origin. An interrupted credit is tracked by output, network and receiving identity. None of these markers stores the raw identity or amount. Clearing site data or leaving private browsing can erase them. They cannot coordinate simultaneous actions across devices.
+
+An incoming amount marked **To review** is an offer. If a response was lost, compare **Transaction details** with the transaction ID and amount in the original wallet. **I don’t see it in my wallet** only reveals the next step. Use **Accept this payment** only if you are sure it is missing. **Check wallet** on a saved receipt verifies the original credit before clearing the notice. It cannot add funds or make a return.
+
+A successful send records submission only. Compare the recipient amount, any platform fee and the total before wallet fees with the session history. Use wallet history to verify the final debit and ask the recipient to confirm acceptance.
 
 ## Error boundaries and secondary effects
 

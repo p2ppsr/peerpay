@@ -58,3 +58,16 @@ it('leaves atomic bytes and nonpayment inboxes untouched', async () => {
   expect(current.body).toBe(original)
   expect(other.body.transaction).toEqual(tx.toBEEF())
 })
+
+it.each([
+  ['mainnet', undefined, 'main'], ['testnet', undefined, 'testnet'],
+  ['testnet', 'test', 'test'], ['testnet', 'ttn', 'ttn'],
+  ['mainnet', 'ttn', null], ['testnet', 'main', null]
+] as const)('scopes receipts to wallet network %s and optional chain %s', async (network, chain, expected) => {
+  const walletClient = { getNetwork: async () => ({ network }) } as unknown as WalletInterface
+  const sdk = new CompatiblePeerPayClient({
+    walletClient, messageBoxHost: relay, currentNetwork: chain && (async () => chain)
+  })
+  if (expected) await expect(sdk.receiptNetwork()).resolves.toBe(expected)
+  else await expect(sdk.receiptNetwork()).rejects.toThrow('network')
+})

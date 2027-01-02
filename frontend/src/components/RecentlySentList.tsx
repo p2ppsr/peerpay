@@ -3,13 +3,11 @@ import {
   List,
   ListItem,
   Typography,
-  Box,
-  Avatar
+  Box
 } from '@mui/material'
-import { Send as SendIcon } from '@mui/icons-material'
 import { IdentityCard } from '@bsv/identity-react'
 import { SentPayment } from '../App'
-import SatoshiAmount from './SatoshiAmount'
+import PaymentCost from './PaymentCost'
 
 interface RecentlySentListProps {
   payments: SentPayment[]
@@ -42,10 +40,7 @@ const RecentlySentList: React.FC<RecentlySentListProps> = ({ payments }) => {
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, width: '100%' }}>
-            <Avatar sx={{ width: 34, height: 34, bgcolor: 'rgba(143, 180, 255, 0.2)', color: 'secondary.light' }}>
-              <SendIcon sx={{ fontSize: 18 }} />
-            </Avatar>
-            <Box sx={{ minWidth: 0, flex: '1 1 15rem' }}>
+            <Box sx={{ minWidth: 0, flex: '1 1 100%', overflowWrap: 'anywhere' }}>
               <Box
                 sx={{
                   '& .MuiTypography-h6': {
@@ -59,15 +54,10 @@ const RecentlySentList: React.FC<RecentlySentListProps> = ({ payments }) => {
                 <IdentityCard identityKey={payment.recipient} themeMode='dark' />
               </Box>
               <Typography variant='caption' color='text.secondary'>
-                {formatTime(payment.timestamp)}
+                Submitted · {formatTime(payment.timestamp)} · Ask the recipient if it arrived.
               </Typography>
             </Box>
-            <Box className='amount-inline amount-inline-negative'>
-              <Typography component='span' variant='subtitle2' className='amount-sign'>
-                -
-              </Typography>
-              <SatoshiAmount amount={payment.amount} />
-            </Box>
+            <PaymentCost amount={payment.amount} />
           </Box>
         </ListItem>
       ))}
