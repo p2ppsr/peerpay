@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { Alert, AlertTitle, Container, Typography, Box, LinearProgress, Button, CircularProgress, Paper } from '@mui/material'
 import PaymentForm from './components/PaymentForm'
-import PaymentList from './components/PaymentList'
+import PaymentList, { PaymentReference } from './components/PaymentList'
 import RecentlySentList from './components/RecentlySentList'
 
 import './App.scss'
@@ -43,8 +43,10 @@ const App: React.FC = () => {
     try {
       await clearReceipt(receipt)
       toast.info('Already received. The notice was cleared.')
-    } catch {
-      toast.error('Couldn’t verify this receipt. Check your wallet history. No money moved.')
+    } catch (error) {
+      toast.error(error instanceof WalletNetworkError
+        ? error.message
+        : 'Couldn’t verify this receipt. Check your wallet history. No money moved.')
     } finally {
       setChecking(false)
     }
@@ -155,6 +157,7 @@ const App: React.FC = () => {
             <Alert role='status' severity='info' sx={{ mb: 2 }}>
               {!payments.length && !unreadable && !liveFailed && 'No incoming payments to accept. '}
               Check an earlier <SatoshiAmount amount={receipt.token.amount} /> payment to clear its notice. No money will move.
+              <PaymentReference payment={receipt} />
               <Button color='inherit' variant='outlined' sx={{ display: 'block', m: 1, minHeight: 44 }}
                 disabled={checking || rowBusy || bulkAccepting} onClick={checkWallet}>
                 {checking ? 'Checking…' : 'Check wallet'}

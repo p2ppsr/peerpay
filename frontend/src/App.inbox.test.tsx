@@ -163,6 +163,21 @@ it('forwards the exact SDK object so the relay remains bound on individual accep
   expect(client.acceptPayment.mock.calls[0][0]).toBe(first)
 })
 
+it('distinguishes an offer from a wallet credit and shows what happened after acceptance', async () => {
+  await mount()
+  await act(async () => read.resolve([fixture('offered', 5000)]))
+  expect(rows()[0].textContent).toContain('To review')
+  expect(rows()[0].textContent).not.toContain('+')
+  expect(button('Return to sender').getAttribute('aria-haspopup')).toBe('dialog')
+  expect(client.acceptPayment).not.toHaveBeenCalled()
+  await click('Accept')
+  expect(toast.success).toHaveBeenCalledWith('Received 5,000 sats in your wallet.')
+  expect(document.body.textContent).toContain('No incoming payments to accept.')
+  expect(document.body.textContent).not.toContain('yet')
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
 it('keeps an unconfirmed row, blocks a concurrent bulk action, and makes no refund on a tiny payment', async () => {
   const pending = Promise.withResolvers<unknown>()
   client.acceptPayment.mockReturnValueOnce(pending.promise)
@@ -904,6 +919,15 @@ it('keeps the review choice stable on repeat activation without starting another
   await mount()
   await act(async () => read.resolve([first]))
   await click('Accept')
+  expect(rows()[0].textContent).toContain('It won’t retry the payment.')
+  const reference = rows()[0].querySelector('details')!
+  expect(reference.open).toBe(false)
+  const txid = Transaction.fromAtomicBEEF(first.token.transaction).id('hex')
+  expect(reference.textContent).toContain(txid)
+  expect(reference.textContent).toContain('Find 100 sats in your wallet history')
+  expect(reference.textContent).not.toContain('output 0')
+  expect(JSON.stringify(localStorage)).not.toContain(txid)
+  expect(() => button('Accept this payment')).toThrow()
   const review = button('I don’t see it in my wallet')
   await act(async () => review.focus())
   await act(async () => review.click())
@@ -915,6 +939,20 @@ it('keeps the review choice stable on repeat activation without starting another
   expect(rows()[0].textContent).toContain('History can be delayed')
   expect(client.acceptPayment).toHaveBeenCalledOnce()
   expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+it('distinguishes equal outputs in the original transaction when checking wallet history', async () => {
+  const tx = Transaction.fromAtomicBEEF(first.token.transaction)
+  tx.addOutput({ satoshis: first.token.amount, lockingScript: LockingScript.fromHex('51') })
+  const payment = { ...first, token: { ...first.token, transaction: tx.toAtomicBEEF(), outputIndex: 1 } }
+  client.acceptPayment.mockRejectedValueOnce(failure)
+  await mount()
+  await act(async () => read.resolve([payment]))
+  await click('Accept')
+  const details = rows()[0].querySelector('details')!
+  expect(details.textContent).toContain(tx.id('hex'))
+  expect(details.textContent).toContain('Match output 1')
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
 })
 
 it('offers receipt cleanup after a lost response without a second credit or a return', async () => {
@@ -942,9 +980,27 @@ it('rechecks a saved notice only on request and preserves it when verification f
   client.clearReceivedNotice.mockRejectedValueOnce(new Error('offline'))
   await click('Check wallet')
   expect(client.clearReceivedNotice).toHaveBeenCalledExactlyOnceWith(prior)
+  expect(toast.error).toHaveBeenCalledWith('Couldn’t verify this receipt. Check your wallet history. No money moved.')
   expect(button('Check wallet')).toBeDefined()
   await click('Check wallet')
   expect(() => button('Check wallet')).toThrow()
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.sendPayment).not.toHaveBeenCalled()
+})
+
+it('keeps the notice and explains how to reconnect an older wallet without another credit', async () => {
+  await mount()
+  await act(async () => read.resolve([first]))
+  await click('Accept')
+  await act(async () => root.unmount())
+  await mount()
+  await act(async () => read.resolve([refreshed(first)]))
+  expect(document.querySelector('details')?.textContent).toContain(Transaction.fromAtomicBEEF(first.token.transaction).id('hex'))
+  const hint = 'Open an updated wallet, reconnect, and review this payment again.'
+  client.clearReceivedNotice.mockRejectedValueOnce(new WalletNetworkError(hint))
+  await click('Check wallet')
+  expect(toast.error).toHaveBeenCalledWith(hint)
+  expect(button('Check wallet')).toBeDefined()
   expect(client.acceptPayment).toHaveBeenCalledOnce()
   expect(client.sendPayment).not.toHaveBeenCalled()
 })

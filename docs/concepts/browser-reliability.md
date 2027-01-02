@@ -18,7 +18,9 @@ Accept All processes the current list sequentially. Successful rows are removed 
 
 The app requires a positive wallet receipt before it removes a row or funds a return. It records the credit immediately. A return that loses its response leaves a warning to check wallet history before sending again.
 
-Before starting a send or return, PeerPay writes an opaque attempt marker in localStorage. If storage is unavailable, the action stops before the wallet call. Acceptance alone still works. After a lost response, closing a tab and reopening PeerPay in the same browser profile and origin shows the wallet-history check again. Checking the warning never submits a payment. The markers contain no amount or identity and apply across profiles in that browser. Clearing site data or leaving private browsing can erase them. They cannot coordinate simultaneous actions across devices or provide wallet-level idempotency.
+PeerPay saves an opaque attempt marker before sending, accepting or returning. If site storage is unavailable, these actions stop before a wallet request. Send and return warnings apply across profiles in the same browser and origin. An interrupted credit is tracked by output, network and receiving identity. None of these markers stores the raw identity or amount. Clearing site data or leaving private browsing can erase them. They cannot coordinate simultaneous actions across devices.
+
+An incoming amount marked **To review** is an offer. If a response was lost, compare **Transaction details** with the transaction ID and amount in the original wallet. **I don’t see it in my wallet** only reveals the next step. Use **Accept this payment** only if you are sure it is missing. **Check wallet** on a saved receipt verifies the original credit before clearing the notice. It cannot add funds or make a return.
 
 A successful send records submission only. Compare the recipient amount, any platform fee and the total before wallet fees with the session history. Use wallet history to verify the final debit and ask the recipient to confirm acceptance.
 

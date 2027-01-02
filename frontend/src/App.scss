@@ -226,18 +226,28 @@ body {
   line-height: 1.2;
 }
 
-.amount-sign {
-  font-weight: 700 !important;
-  line-height: 1 !important;
+.list-surface .amount-inline .MuiTypography-root {
+  line-height: 1.4;
+}
+
+.payment-reference {
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  summary {
+    box-sizing: border-box;
+    cursor: pointer;
+    text-decoration: underline;
+    padding: 12px 6px;
+    min-height: 44px;
+  }
+
+  code { display: block; margin-block: 6px; user-select: all; }
 }
 
 .amount-inline-total .MuiTypography-root {
   font-weight: 600;
   color: rgba(227, 240, 255, 0.92);
-}
-
-.amount-inline-positive .MuiTypography-root {
-  color: #7ff0d6;
 }
 
 .peerpay-panel [role='alert'] {
@@ -247,6 +257,11 @@ body {
 .peerpay-app :is(button, summary):focus-visible {
   outline: 3px solid var(--peerpay-accent);
   outline-offset: 3px;
+}
+
+.peerpay-app .payment-reference summary:focus-visible {
+  outline-offset: -3px;
+  border-radius: 6px;
 }
 
 .Toastify__toast-container {
