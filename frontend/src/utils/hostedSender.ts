@@ -22,8 +22,9 @@ export function sendHostedPayment(
     enableLogging: false,
     walletClient: new BabbageGo(wallet, {
       advanced: { supportMetanetDevelopers: true },
-      hangOnWalletErrors: false,
-      walletUnavailable: { title: 'Instant, secure payments.' }
+      // PeerPay owns the payment outcome, recovery and any later retry.
+      showModal: false,
+      hangOnWalletErrors: false
     })
   })
   return sender.sendLivePayment(payment, host)

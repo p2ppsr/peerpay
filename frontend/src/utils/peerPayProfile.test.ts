@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { LockingScript, Transaction, UnlockingScript, WalletClient } from '@bsv/sdk'
+import { LockingScript, Transaction, UnlockingScript, WalletClient, WERR_INSUFFICIENT_FUNDS } from '@bsv/sdk'
 import { decodePeerPayBody, MessageBoxClient } from '@bsv/message-box-client'
 import { installWalletSession } from './walletSession.fixture'
 
@@ -170,6 +170,32 @@ for (const kind of ['send', 'return'] as const) {
   })
 
   it.each([
+    ['mobile', Object.assign(new Error('Wallet detail'), { code: 7 })],
+    ['HTTP', new WERR_INSUFFICIENT_FUNDS(108302, 1)],
+    ['bundled HTTP', Object.assign(new WERR_INSUFFICIENT_FUNDS(108302, 1), { name: 'a' })]
+  ] as const)(`reports low funds once for a %s unsigned ${kind} proposal`, async (_source, reason) => {
+    const { create, run, sign, live, http } = await fixture(hosted, 'never')
+    create.mockRejectedValueOnce(reason)
+    const { error, refusal } = await run(kind)
+    expect(error).toMatchObject({
+      name: 'PeerPaySettlementError', stage: 'wallet-create', code: 'brc29.build_failed', walletCode: 'WERR_INSUFFICIENT_FUNDS'
+    })
+    expect(refusal).toBe('Not enough funds. Check your balance and fees.')
+    expect(create).toHaveBeenCalledOnce()
+    expect(sign).not.toHaveBeenCalled()
+    expect(live).not.toHaveBeenCalled()
+    expect(http).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['mixed HTTP evidence', Object.assign(new WERR_INSUFFICIENT_FUNDS(108302, 1), { txid: 'ab'.repeat(32) })],
+    ['invalid shortfall', new WERR_INSUFFICIENT_FUNDS(1, 2)],
+    ['low funds text alone', new Error('Insufficient funds')],
+    ['interrupted low funds', { code: 7, walletInterrupted: true }],
+    ['ambiguous low funds', { code: 7, txid: 'ab'.repeat(32) }],
+    ['conflicting low funds', { code: 7, permissionDenied: true }],
+    ['string numeral', { code: '7' }],
     ['message alone', new Error('Permission denied.')],
     ['timeout', { code: 'ETIMEDOUT' }],
     ['generic code', { code: 1 }],
@@ -184,9 +210,13 @@ for (const kind of ['send', 'return'] as const) {
     expect(refusal).toBeUndefined()
   })
 
-  it(`retains uncertainty when a denial arrives during ${kind} signing`, async () => {
+  it.each([
+    Object.assign(new Error('Permission denied.'), { code: 'ERR_PERMISSION_DENIED' }),
+    Object.assign(new Error('Insufficient funds.'), { code: 7 }),
+    new WERR_INSUFFICIENT_FUNDS(108302, 1)
+  ])(`retains uncertainty when a refusal arrives during ${kind} signing (%#)`, async reason => {
     const { run, sign, live, http } = await fixture(local, 'never')
-    sign.mockRejectedValueOnce(Object.assign(new Error('Permission denied.'), { code: 'ERR_PERMISSION_DENIED' }))
+    sign.mockRejectedValueOnce(reason)
     const { error, refusal } = await run(kind)
     expect(sign).toHaveBeenCalledOnce()
     expect(error).toMatchObject({ stage: 'wallet-sign', code: 'brc29.build_failed' })

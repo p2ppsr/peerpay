@@ -1,6 +1,6 @@
 import { CompatiblePeerPayClient } from './CompatiblePeerPayClient'
 import constants from './constants'
-import { Hash, Utils, WalletClient, type WalletInterface } from '@bsv/sdk'
+import { Hash, Utils, WalletClient, WERR_INSUFFICIENT_FUNDS, type WalletInterface } from '@bsv/sdk'
 import type { IncomingPayment, PaymentParams } from '@bsv/message-box-client'
 import { withPortableCreateActionResults } from './walletCompatibility'
 import { platformCharge } from './paymentCosts'
@@ -264,18 +264,35 @@ async function checkedInbox(recipient: string) {
   return { host, reviewed }
 }
 
-// The SDK preserves WERR_UNAUTHORIZED but drops the HTTP and CWI permission
-// codes. Accept only the two known bridge shapes. Anything else, including
-// interruption or transaction details, still needs a wallet history check.
-function explicitPermissionDenial(error: object) {
-  if (Object.getPrototypeOf(error) !== Error.prototype) return false
-  const allowed = ['message', 'name', 'stack', 'line', 'column', 'sourceURL', 'code', 'permissionDenied']
-  if (!Reflect.ownKeys(error).every(key => typeof key === 'string' && allowed.includes(key))) return false
-  const name = Object.getOwnPropertyDescriptor(error, 'name')
-  if (name && name.value !== 'Error') return false
-  const code = Object.getOwnPropertyDescriptor(error, 'code')?.value
-  const flag = Object.getOwnPropertyDescriptor(error, 'permissionDenied')
-  return (code === 'ERR_PERMISSION_DENIED' && !flag) || (code === 1 && flag?.value === true)
+// BasicBRC29 keeps string wallet codes. CWI sends numbers and a bundled
+// HTTP client can shorten the name of the insufficient-funds error class.
+// Only translate a known refusal of the first unsigned proposal.
+function proposalError(error: object): object {
+  const own = (key: string) => Object.getOwnPropertyDescriptor(error, key)
+  const code = own('code')?.value
+  const flag = own('permissionDenied')
+  const name = own('name')
+  const fields = ['message', 'name', 'stack', 'line', 'column', 'sourceURL', 'code']
+  const only = (...extra: string[]) => Reflect.ownKeys(error).every(key =>
+    typeof key === 'string' && (fields.includes(key) || extra.includes(key)))
+  const plain = Object.getPrototypeOf(error) === Error.prototype && (!name || name.value === 'Error')
+  if (code === 7 || name?.value === 'WERR_INSUFFICIENT_FUNDS' || code === 'WERR_INSUFFICIENT_FUNDS') {
+    const total = own('totalSatoshisNeeded')?.value
+    const more = own('moreSatoshisNeeded')?.value
+    const typed = error instanceof WERR_INSUFFICIENT_FUNDS && code === 7 && own('isError')?.value === true &&
+      only('isError', 'totalSatoshisNeeded', 'moreSatoshisNeeded') &&
+      Number.isSafeInteger(total) && Number.isSafeInteger(more) && more > 0 && more <= total && total <= 21e14
+    if (typed || (plain && only() && (code === 7 || code === 'WERR_INSUFFICIENT_FUNDS'))) {
+      return Object.assign(new Error('Not enough funds.'), { code: 'WERR_INSUFFICIENT_FUNDS' })
+    }
+    // Mixed evidence must not fall back to the SDK's name-only classification.
+    return new Error('Check the original wallet for this payment.')
+  }
+  if (plain && only('permissionDenied') &&
+      ((code === 'ERR_PERMISSION_DENIED' && !flag) || (code === 1 && flag?.value === true))) {
+    return Object.assign(new Error('Payment not approved by your wallet.'), { code: 'WERR_UNAUTHORIZED' })
+  }
+  return error
 }
 
 // Discovery, key derivation and hosted fee preparation all yield before
@@ -325,8 +342,8 @@ async function withReviewedWallet(
             if (firstCreate && error != null && typeof error === 'object') {
               if (Object.getOwnPropertyDescriptor(error, 'code')?.value === 'WALLET_SESSION_CHANGED') {
                 blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
-              } else if (unsigned && explicitPermissionDenial(error)) {
-                throw Object.assign(new Error('Payment not approved by your wallet.'), { code: 'WERR_UNAUTHORIZED' })
+              } else if (unsigned) {
+                throw proposalError(error)
               }
             }
             throw error
