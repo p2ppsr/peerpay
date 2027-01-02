@@ -254,6 +254,13 @@ body {
   scroll-margin-block: 12px;
 }
 
+// Keep the full keyboard outline visible around recovery controls.
+.peerpay-panel .MuiAlert-message {
+  min-width: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
 .peerpay-app :is(button, summary):focus-visible {
   outline: 3px solid var(--peerpay-accent);
   outline-offset: 3px;
