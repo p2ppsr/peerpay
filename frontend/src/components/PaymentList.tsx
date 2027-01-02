@@ -122,7 +122,9 @@ const PaymentList: React.FC<PaymentListProps> = ({
         const refusal = creationRefusal(error, 'return')
         if (refusal) {
           pendingReturn.clear(attempt.marker)
-          toast.error(`Payment accepted. Return not sent. ${refusal}`, { autoClose: false })
+          const received = formatSatoshis(payment.token.amount)
+          const intended = formatSatoshis(payment.token.amount - returnDeduction)
+          toast.error(`You received ${received}. Your return of ${intended} was not sent. ${refusal}`, { autoClose: false })
         } else {
           onReturnUnconfirmed(attempt.marker)
         }

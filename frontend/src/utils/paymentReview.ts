@@ -66,6 +66,8 @@ export function creationRefusal(error: unknown, action: 'send' | 'return' = 'sen
   if (!error || typeof error !== 'object') return
   const e = error as Record<string, unknown>
   if (e.name !== 'PeerPaySettlementError' || e.stage !== 'wallet-create' || e.code !== 'brc29.build_failed') return
-  if (e.walletCode === 'WERR_UNAUTHORIZED') return 'Payment not approved by your wallet.'
+  if (e.walletCode === 'WERR_UNAUTHORIZED') {
+    return action === 'return' ? 'Your wallet did not approve it.' : 'Payment not approved by your wallet.'
+  }
   if (e.walletCode === 'WERR_INSUFFICIENT_FUNDS') return 'Not enough funds. Check your balance and fees.'
 }

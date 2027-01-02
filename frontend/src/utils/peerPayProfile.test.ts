@@ -78,7 +78,7 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
     try {
       await (kind === 'send' ? sendPayment(payment) : sendReturn(payment))
     } catch (error) {
-      return { error, refusal: creationRefusal(error) }
+      return { error, refusal: creationRefusal(error, kind) }
     }
     throw new Error('Unexpected payment')
   }
@@ -157,7 +157,7 @@ for (const kind of ['send', 'return'] as const) {
     expect(error).toMatchObject({
       name: 'PeerPaySettlementError', stage: 'wallet-create', code: 'brc29.build_failed', walletCode: 'WERR_UNAUTHORIZED'
     })
-    expect(refusal).toBe('Payment not approved by your wallet.')
+    expect(refusal).toBe(kind === 'return' ? 'Your wallet did not approve it.' : 'Payment not approved by your wallet.')
     expect(sign).not.toHaveBeenCalled()
     expect(live).not.toHaveBeenCalled()
     expect(http).not.toHaveBeenCalled()
