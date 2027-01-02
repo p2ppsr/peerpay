@@ -765,7 +765,13 @@ it('honors a delayed credit recorded by a second tab without another payment act
   await act(async () => { window.dispatchEvent(new Event('online')) })
   await act(async () => read.resolve([first]))
   expect(rows()).toHaveLength(0)
-  expect(document.body.textContent).not.toMatch(/wallet history/i)
+  // A completed notice can explain how to find the transaction in its
+  // collapsed details. The interrupted-credit warning and retry must be gone.
+  expect(document.querySelector('[role=alert]')).toBeNull()
+  expect(() => button('Accept this payment')).toThrow()
+  expect(() => button('I don’t see it in my wallet')).toThrow()
+  expect(button('Check wallet')).toBeDefined()
+  expect(document.querySelector('details')?.open).toBe(false)
   expect(client.acceptPayment).toHaveBeenCalledOnce()
   expect(client.sendPayment).not.toHaveBeenCalled()
 })
