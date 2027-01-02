@@ -122,7 +122,7 @@ deployment-info.json       Frontend-only LARS/CARS configuration
 package-lock.json          Separate orchestration dependency lockfile
 ```
 
-The frontend `0.1.59` lockfile resolves SDK `4.6.0`, Message Box client `2.11.0`, Identity React `4.0.0`, UHRP React `2.0.0`, Babbage Go `0.1.21` and Satoshi Shop client `2.0.8`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
+The frontend `0.1.59` lockfile resolves SDK `4.6.0`, Message Box client `2.11.0`, Identity React `4.0.0`, UHRP React `2.0.0`, Babbage Go `0.1.22` and Satoshi Shop client `2.0.8`. Read the [version and dependency notes](docs/development.md#dependencies-and-validation) before upgrading.
 
 ### Payment profile affinity and receipt cleanup
 

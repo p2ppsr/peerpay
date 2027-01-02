@@ -5,7 +5,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
-    "@babbage/go": "0.1.21",
+    "@babbage/go": "0.1.22",
     "@bsv/identity-react": "4.0.0",
     "@bsv/message-box-client": "2.11.0",
     "@bsv/sdk": "4.6.0",

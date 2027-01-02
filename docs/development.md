@@ -41,9 +41,11 @@ and qualify the published SDK pin with the app's frozen lock.
 | `react-toastify` | Outcome notifications. |
 | `@p2ppsr/lars` / `@p2ppsr/cars-cli` | Root local/cloud orchestration. |
 
-The frontend pins `@babbage/go` to `0.1.21`. Its funding dependency `satoshi-shop-client` resolves to `2.0.8` and supports the pinned SDK directly. Vite resolves both CommonJS and ES module consumers to the same SDK entry. [Funding tests](../frontend/src/utils/fundingCompatibility.test.ts) exercise the shop’s RPC, internalization and acknowledgement paths using a local transport stub. The [wallet request test](../frontend/src/utils/ActualFee.test.ts) guards the amount displayed to a customer against the real production adapter’s unsigned proposal.
+The frontend pins `@babbage/go` to `0.1.22`. Its funding dependency `satoshi-shop-client` resolves to `2.0.8` and supports the pinned SDK directly. Vite resolves both CommonJS and ES module consumers to the same SDK entry. [Funding tests](../frontend/src/utils/fundingCompatibility.test.ts) exercise the shop’s RPC, internalization and acknowledgement paths using a local transport stub. The [wallet request test](../frontend/src/utils/ActualFee.test.ts) guards the amount displayed to a customer against the real production adapter’s unsigned proposal.
 
 The [session tests](../frontend/src/utils/peerPayProfile.test.ts) submit two synthetic hosted payments and reject both fee notifications. Each notice must reference its own payment and forbid extra relay charges. A failed fee notification must never start another payment.
+
+PeerPay shows low funds in the existing payment form. It disables Go’s funding dialog and automatic retries. A confirmed incoming credit remains credited even when the separate return fails. A contradictory response, an interruption or a missing result leaves the reminder in place. The [transport tests](../frontend/src/utils/reviewedTransport.test.ts) exercise HTTP, HTTPS and local Wallet Wire session binding through the SDK using isolated replies.
 
 From `frontend/`:
 
