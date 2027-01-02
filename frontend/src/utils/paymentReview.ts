@@ -42,6 +42,7 @@ export function pendingReview(kind: 'send' | 'return') {
   }
 }
 
+export const insufficientFunds = 'Not enough funds. Check your balance and fees.'
 export class SendUnavailable extends Error {}
 export class InboxUnavailable extends Error {}
 export class AlreadyReceived extends Error {
@@ -69,5 +70,5 @@ export function creationRefusal(error: unknown, action: 'send' | 'return' = 'sen
   if (e.walletCode === 'WERR_UNAUTHORIZED') {
     return action === 'return' ? 'Your wallet did not approve it.' : 'Payment not approved by your wallet.'
   }
-  if (e.walletCode === 'WERR_INSUFFICIENT_FUNDS') return 'Not enough funds. Check your balance and fees.'
+  if (e.walletCode === 'WERR_INSUFFICIENT_FUNDS') return insufficientFunds
 }

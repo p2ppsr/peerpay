@@ -5,7 +5,7 @@ import type { IncomingPayment, PaymentParams } from '@bsv/message-box-client'
 import { withPortableCreateActionResults } from './walletCompatibility'
 import { platformCharge } from './paymentCosts'
 import { hasCredit } from './walletCredit'
-import { AlreadyReceived, CreditCheckFailed, InboxUnavailable, SendUnavailable, WalletNetworkError } from './paymentReview'
+import { AlreadyReceived, CreditCheckFailed, InboxUnavailable, insufficientFunds, SendUnavailable, WalletNetworkError } from './paymentReview'
 
 const wallet = withPortableCreateActionResults(new WalletClient())
 let operationWallet: WalletInterface | undefined
@@ -266,7 +266,7 @@ async function checkedInbox(recipient: string) {
 
 // BasicBRC29 keeps string wallet codes. CWI sends numbers and a bundled
 // HTTP client can shorten the name of the insufficient-funds error class.
-// Only translate a known refusal of the first unsigned proposal.
+// Only translate a known refusal before signing or any earlier proposal.
 function proposalError(error: object): object {
   const own = (key: string) => Object.getOwnPropertyDescriptor(error, key)
   const code = own('code')?.value
@@ -291,6 +291,12 @@ function proposalError(error: object): object {
   if (plain && only('permissionDenied') &&
       ((code === 'ERR_PERMISSION_DENIED' && !flag) || (code === 1 && flag?.value === true))) {
     return Object.assign(new Error('Payment not approved by your wallet.'), { code: 'WERR_UNAUTHORIZED' })
+  }
+  if (code === 'WERR_UNAUTHORIZED' || name?.value === 'WERR_UNAUTHORIZED') {
+    if (!only('isError') || (own('code') && code !== 'WERR_UNAUTHORIZED') ||
+        (name && name.value !== 'Error' && name.value !== 'WERR_UNAUTHORIZED')) {
+      return new Error('Check the original wallet for this payment.')
+    }
   }
   return error
 }
@@ -355,8 +361,16 @@ async function withReviewedWallet(
       return async (...args: unknown[]) => {
         try { return await Reflect.apply(value, target, args) }
         catch (error) {
-          if (!requested && error != null && typeof error === 'object' && Reflect.get(error, 'code') === 'WALLET_SESSION_CHANGED') {
-            blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
+          if (!requested && error != null && typeof error === 'object') {
+            if (Object.getOwnPropertyDescriptor(error, 'code')?.value === 'WALLET_SESSION_CHANGED') {
+              blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
+            } else if (name === 'getPublicKey' || name === 'createHmac') {
+              const failure = proposalError(error)
+              if (Object.getOwnPropertyDescriptor(failure, 'code')?.value === 'WERR_INSUFFICIENT_FUNDS') {
+                blocked = new WalletNetworkError(insufficientFunds)
+              }
+              throw failure
+            }
           }
           throw error
         }

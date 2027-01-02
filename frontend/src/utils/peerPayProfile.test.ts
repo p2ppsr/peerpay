@@ -19,7 +19,7 @@ afterEach(() => {
 
 // Exercise real BRC-29 and Go fee derivation. Both profiles, the unfunded
 // proposal and relay are fixtures. Never contact a real wallet or service.
-async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'proposal' | 'sign' | 'network' | 'final network' | 'never') {
+async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'proposal' | 'sign' | 'network' | 'final network' | 'never', preparation?: { at: number; error: Error }) {
   const location = new URL(url)
   vi.stubGlobal('location', location)
   vi.stubGlobal('origin', location.origin)
@@ -44,6 +44,7 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
       return { publicKey }
     }
     switchAt(++derived === 1 ? 'derive' : 'fee')
+    if (preparation?.at === derived) throw preparation.error
     if (change === 'network') testnet = true
     return { publicKey: first }
   })
@@ -189,6 +190,10 @@ for (const kind of ['send', 'return'] as const) {
   })
 
   it.each([
+    ['canonical denial with a transaction', { code: 'WERR_UNAUTHORIZED', txid: 'ab'.repeat(32) }],
+    ['named denial during a timeout', { name: 'WERR_UNAUTHORIZED', code: 'TIMEOUT' }],
+    ['named denial while interrupted', { name: 'WERR_UNAUTHORIZED', walletInterrupted: true }],
+    ['canonical shortfall with a transaction', { code: 'WERR_INSUFFICIENT_FUNDS', txid: 'ab'.repeat(32) }],
     ['mixed HTTP evidence', Object.assign(new WERR_INSUFFICIENT_FUNDS(108302, 1), { txid: 'ab'.repeat(32) })],
     ['invalid shortfall', new WERR_INSUFFICIENT_FUNDS(1, 2)],
     ['low funds text alone', new Error('Insufficient funds')],
@@ -204,7 +209,7 @@ for (const kind of ['send', 'return'] as const) {
     ['untyped flag', { code: 1, permissionDenied: 'true' }]
   ] as const)(`keeps an ambiguous ${kind} under review after %s`, async (_detail, reason) => {
     const { create, run } = await fixture(hosted, 'never')
-    create.mockRejectedValueOnce(Object.assign(new Error('Permission denied.'), reason))
+    create.mockRejectedValueOnce(reason instanceof Error ? reason : Object.assign(new Error('Permission denied.'), reason))
     const { error, refusal } = await run(kind)
     expect(error).toMatchObject({ stage: 'wallet-create', code: 'brc29.build_failed' })
     expect(refusal).toBeUndefined()
@@ -225,6 +230,28 @@ for (const kind of ['send', 'return'] as const) {
     expect(http).not.toHaveBeenCalled()
   })
 }
+
+it.each([
+  ['send', 1], ['send', 2], ['return', 1]
+] as const)('stops before funding on a %s preparation shortfall at key %i', async (kind, at) => {
+  const { create, sign, live, http, run } = await fixture(hosted, 'never', { at, error: new WERR_INSUFFICIENT_FUNDS(108302, 1) })
+  const { refusal } = await run(kind)
+  expect(refusal).toBe('Not enough funds. Check your balance and fees.')
+  expect(create).not.toHaveBeenCalled()
+  expect(sign).not.toHaveBeenCalled()
+  expect(live).not.toHaveBeenCalled()
+  expect(http).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('keeps conflicting evidence from fee preparation under review without a retry', async () => {
+  const error = Object.assign(new WERR_INSUFFICIENT_FUNDS(108302, 1), { txid: 'ab'.repeat(32) })
+  const { create, sign, run } = await fixture(hosted, 'never', { at: 2, error })
+  expect((await run('send')).refusal).toBeUndefined()
+  expect(create).not.toHaveBeenCalled()
+  expect(sign).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+})
 
 // Exercise the hosted sender twice against synthetic wallet sessions. A fee
 // notice must use the wallet that funded its transaction and never authorize
