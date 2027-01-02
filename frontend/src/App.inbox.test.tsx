@@ -641,6 +641,21 @@ it('explains a blocked return after credit and never offers the original again',
   expect(rows()).toHaveLength(0)
 })
 
+it('preserves the accepted credit and clears only a definitively refused return', async () => {
+  client.sendPayment.mockRejectedValueOnce({
+    name: 'PeerPaySettlementError', stage: 'wallet-create', code: 'brc29.build_failed', walletCode: 'WERR_UNAUTHORIZED'
+  })
+  await mount()
+  await act(async () => read.resolve([fixture('return', 5000)]))
+  await click('Return to sender')
+  await click('Return 4,000')
+  expect(toast.error).toHaveBeenCalledWith('Payment accepted. Return not sent. Payment not approved by your wallet.', { autoClose: false })
+  expect(localStorage.getItem('peerpay:return-unconfirmed:v1')).toBeNull()
+  expect(rows()).toHaveLength(0)
+  expect(client.acceptPayment).toHaveBeenCalledOnce()
+  expect(client.sendPayment).toHaveBeenCalledOnce()
+})
+
 it('does not credit or return when the interruption marker cannot be persisted', async () => {
   await mount()
   await act(async () => read.resolve([fixture('minimum', 2000)]))

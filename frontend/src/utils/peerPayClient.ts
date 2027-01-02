@@ -263,6 +263,21 @@ async function checkedInbox(recipient: string) {
   await checkWalletForPayment(reviewed)
   return { host, reviewed }
 }
+
+// The SDK preserves WERR_UNAUTHORIZED but drops the HTTP and CWI permission
+// codes. Accept only the two known bridge shapes. Anything else, including
+// interruption or transaction details, still needs a wallet history check.
+function explicitPermissionDenial(error: object) {
+  if (Object.getPrototypeOf(error) !== Error.prototype) return false
+  const allowed = ['message', 'name', 'stack', 'line', 'column', 'sourceURL', 'code', 'permissionDenied']
+  if (!Reflect.ownKeys(error).every(key => typeof key === 'string' && allowed.includes(key))) return false
+  const name = Object.getOwnPropertyDescriptor(error, 'name')
+  if (name && name.value !== 'Error') return false
+  const code = Object.getOwnPropertyDescriptor(error, 'code')?.value
+  const flag = Object.getOwnPropertyDescriptor(error, 'permissionDenied')
+  return (code === 'ERR_PERMISSION_DENIED' && !flag) || (code === 1 && flag?.value === true)
+}
+
 // Discovery, key derivation and hosted fee preparation all yield before
 // funding. Recheck the connected profile at each wallet boundary and keep
 // the decision local to this attempt, even when a send overlaps a return.
@@ -301,12 +316,18 @@ async function withReviewedWallet(
         const method = target[name]
         return async (...args: Parameters<typeof method>) => {
           await verify()
-          const previouslyRequested = requested
+          const firstCreate = !requested && name === 'createAction'
+          const options = firstCreate && 'description' in args[0] ? args[0].options : undefined
+          const unsigned = options?.signAndProcess === false && options.returnTXIDOnly === false && options.sendWith === undefined
           requested = true
           try { return await Reflect.apply(method, target, args) }
           catch (error) {
-            if (!previouslyRequested && name === 'createAction' && error != null && typeof error === 'object' && Reflect.get(error, 'code') === 'WALLET_SESSION_CHANGED') {
-              blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
+            if (firstCreate && error != null && typeof error === 'object') {
+              if (Object.getOwnPropertyDescriptor(error, 'code')?.value === 'WALLET_SESSION_CHANGED') {
+                blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
+              } else if (unsigned && explicitPermissionDenial(error)) {
+                throw Object.assign(new Error('Payment not approved by your wallet.'), { code: 'WERR_UNAUTHORIZED' })
+              }
             }
             throw error
           }

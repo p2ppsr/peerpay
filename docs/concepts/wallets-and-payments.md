@@ -57,6 +57,8 @@ An incoming envelope includes `messageId`, `sender`, and `token`. The token carr
 
 PeerPay’s [acceptance wrapper](../../frontend/src/utils/paymentCompatibility.ts) requires `paymentResult.accepted === true`. It passes the SDK’s original payment object back for review. The [message adapter](../../frontend/src/utils/CompatiblePeerPayClient.ts) normalizes supported legacy BEEF at the decrypted notice boundary so listing and a fresh read agree.
 
+If the wallet explicitly refuses the first unsigned payment proposal, PeerPay reports that the payment was not approved. Refusing a return keeps the original credit. If the wallet disconnects, times out or fails during signing, check the original wallet before trying again.
+
 Wallet credit and relay acknowledgement are separate. A recent completion marker can hide a repeated notification in the same browser. If a send loses its response, check the original wallet and recipient before considering a new payment.
 
 <a id="reject-is-a-policy-not-an-undo"></a>

@@ -50,7 +50,7 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
   vi.spyOn(MessageBoxClient.prototype,'getMessageBoxQuote').mockResolvedValue({deliveryAgentIdentityKey:first,recipientFee:0,deliveryFee:0})
   let template: Transaction
   const proposals: string[] = []
-  vi.spyOn(WalletClient.prototype, 'createAction').mockImplementation(async args => {
+  const create = vi.spyOn(WalletClient.prototype, 'createAction').mockImplementation(async args => {
     proposals.push(identity)
     const source = new Transaction()
     source.addOutput({ satoshis: 5001, lockingScript: LockingScript.fromHex('51') })
@@ -82,7 +82,7 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
     }
     throw new Error('Unexpected payment')
   }
-  return { sign, abort, live, http, proposals, run }
+  return { create, sign, abort, live, http, proposals, run }
 }
 
 it.each([
@@ -143,3 +143,49 @@ it.each(['send', 'return'] as const)('explains an unsupported %s session before 
   expect(live).not.toHaveBeenCalled()
   expect(http).not.toHaveBeenCalled()
 })
+
+for (const kind of ['send', 'return'] as const) {
+  it.each([
+    ['desktop', { code: 'ERR_PERMISSION_DENIED' }],
+    ['mobile', { code: 1, permissionDenied: true }]
+  ] as const)(`recognizes a %s refusal of the first unsigned ${kind} proposal`, async (_source, fields) => {
+    const { create, run, sign, live, http } = await fixture(hosted, 'never')
+    create.mockRejectedValueOnce(Object.assign(new Error('Private wallet detail'), fields))
+    const { error, refusal } = await run(kind)
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0][0].options?.signAndProcess).toBe(false)
+    expect(error).toMatchObject({
+      name: 'PeerPaySettlementError', stage: 'wallet-create', code: 'brc29.build_failed', walletCode: 'WERR_UNAUTHORIZED'
+    })
+    expect(refusal).toBe('Payment not approved by your wallet.')
+    expect(sign).not.toHaveBeenCalled()
+    expect(live).not.toHaveBeenCalled()
+    expect(http).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['message alone', new Error('Permission denied.')],
+    ['timeout', { code: 'ETIMEDOUT' }],
+    ['generic code', { code: 1 }],
+    ['interruption', { code: 1, permissionDenied: true, walletInterrupted: true }],
+    ['mixed evidence', { code: 'ERR_PERMISSION_DENIED', txid: 'ab'.repeat(32) }],
+    ['untyped flag', { code: 1, permissionDenied: 'true' }]
+  ] as const)(`keeps an ambiguous ${kind} under review after %s`, async (_detail, reason) => {
+    const { create, run } = await fixture(hosted, 'never')
+    create.mockRejectedValueOnce(Object.assign(new Error('Permission denied.'), reason))
+    const { error, refusal } = await run(kind)
+    expect(error).toMatchObject({ stage: 'wallet-create', code: 'brc29.build_failed' })
+    expect(refusal).toBeUndefined()
+  })
+
+  it(`retains uncertainty when a denial arrives during ${kind} signing`, async () => {
+    const { run, sign, live, http } = await fixture(local, 'never')
+    sign.mockRejectedValueOnce(Object.assign(new Error('Permission denied.'), { code: 'ERR_PERMISSION_DENIED' }))
+    const { error, refusal } = await run(kind)
+    expect(sign).toHaveBeenCalledOnce()
+    expect(error).toMatchObject({ stage: 'wallet-sign', code: 'brc29.build_failed' })
+    expect(refusal).toBeUndefined()
+    expect(live).not.toHaveBeenCalled()
+    expect(http).not.toHaveBeenCalled()
+  })
+}
