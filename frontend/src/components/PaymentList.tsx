@@ -21,6 +21,7 @@ interface PaymentListProps {
   creditReview?: ReadonlyMap<string, 'accept' | 'return' | 'reviewed'>
   beginCredit: (payment: IncomingPayment, checked: boolean) => string | ((error: unknown, returning: boolean) => void)
   onBusy: (busy: boolean) => void
+  onReturnNotice: (notice?: string) => void
   onReturnUnconfirmed: (marker: string) => void
   returningDisabled: boolean
   isBulkAccepting: boolean
@@ -51,7 +52,7 @@ export function PaymentReference({ payment }: { payment: IncomingPayment }) {
 }
 
 const PaymentList: React.FC<PaymentListProps> = ({
-  payments, paymentKey, creditReview, beginCredit, onUpdatePayments, onBusy, onReturnUnconfirmed, returningDisabled, isBulkAccepting
+  payments, paymentKey, creditReview, beginCredit, onUpdatePayments, onBusy, onReturnNotice, onReturnUnconfirmed, returningDisabled, isBulkAccepting
 }) => {
   const [checked, setChecked] = useState<IncomingPayment>()
   const [processing, setProcessing] = useState<{ id: string, action: 'accept' | 'reject' } | null>(null)
@@ -75,6 +76,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
     if (busy || (creditReview?.has(paymentKey(payment)) && (action !== 'accept' || checked !== payment))) return
     setChecked(undefined)
     setSelection(null)
+    if (action === 'reject') onReturnNotice()
     const attempt = action === 'reject' ? pendingReturn.begin() : undefined
     if (attempt && !attempt.marker) {
       if (attempt.pending) onReturnUnconfirmed(attempt.pending)
@@ -124,7 +126,7 @@ const PaymentList: React.FC<PaymentListProps> = ({
           pendingReturn.clear(attempt.marker)
           const received = formatSatoshis(payment.token.amount)
           const intended = formatSatoshis(payment.token.amount - returnDeduction)
-          toast.error(`You received ${received}. Your return of ${intended} was not sent. ${refusal}`, { autoClose: false })
+          onReturnNotice(`You received ${received}. Your return of ${intended} was not sent. ${refusal}`)
         } else {
           onReturnUnconfirmed(attempt.marker)
         }

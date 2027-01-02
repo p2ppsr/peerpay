@@ -23,18 +23,20 @@ export interface SentPayment {
 }
 
 const pendingReturn = pendingReview('return')
+const focusOutcome = (node: HTMLElement | null) => node?.focus()
 
 const App: React.FC = () => {
   const { payments, receipt, clearReceipt, paymentKey, creditReview, beginCredit, dismissCreditReminder, inboxStatus, liveFailed, unreadable, connectionHint, refresh, finish } = useInbox()
   const walletReady = inboxStatus !== 'connecting' && inboxStatus !== 'disconnected'
   const [recentlySent, setRecentlySent] = useState<SentPayment[]>([])
   const [rowBusy, setRowBusy] = useState(false)
+  const [returnNotice, setReturnNotice] = useState<string>()
   const [returnUnconfirmed, setReturnUnconfirmed] = useState(pendingReturn.read)
   const ready = payments.filter(p => paymentKey && !creditReview?.has(paymentKey(p)))
   const listed = new Set(paymentKey ? payments.map(paymentKey) : [])
   const reminders = [...(creditReview ?? [])].flatMap(([key, state]) =>
     !listed.has(key) && state !== 'reviewed' ? [key] : [])
-  const showEmptyInbox = !receipt && !reminders.length && inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
+  const showEmptyInbox = !returnNotice && !receipt && !reminders.length && inboxStatus === 'ready' && !liveFailed && !unreadable && !returnUnconfirmed
   const [bulkAccepting, setBulkAccepting] = useState(false)
   const [checking, setChecking] = useState(false)
   const checkWallet = async () => {
@@ -149,10 +151,22 @@ const App: React.FC = () => {
           </Paper>
         )}
 
-        <Paper hidden={!walletReady && !returnUnconfirmed} className='peerpay-panel peerpay-section'>
+        <Paper hidden={!walletReady && !returnUnconfirmed && !returnNotice} className='peerpay-panel peerpay-section'>
           <Typography id='incoming-payments' tabIndex={-1} variant='h6' component='h2' className='peerpay-section-title'>
             Incoming Payments
           </Typography>
+          {returnNotice && (
+            <Alert severity='info' tabIndex={-1} ref={focusOutcome} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
+              {returnNotice}
+              <Button color='inherit' variant='outlined' sx={{ display: 'block', mt: 1, minHeight: 44 }}
+                onClick={() => {
+                  setReturnNotice(undefined)
+                  document.getElementById('incoming-payments')?.focus()
+                }}>
+                Dismiss
+              </Button>
+            </Alert>
+          )}
           {receipt && !returnUnconfirmed && inboxStatus === 'ready' && (
             <Alert role='status' severity='info' sx={{ mb: 2 }}>
               {!payments.length && !unreadable && !liveFailed && 'No incoming payments to accept. '}
@@ -242,6 +256,7 @@ const App: React.FC = () => {
               creditReview={creditReview}
               beginCredit={beginCredit}
               onBusy={setRowBusy}
+              onReturnNotice={setReturnNotice}
               onReturnUnconfirmed={setReturnUnconfirmed}
               returningDisabled={!!returnUnconfirmed}
               isBulkAccepting={checking || bulkAccepting || rowBusy}
