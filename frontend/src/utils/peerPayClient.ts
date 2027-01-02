@@ -3,11 +3,13 @@ import constants from './constants'
 import { Hash, Utils, WalletClient, WERR_INSUFFICIENT_FUNDS, type WalletInterface } from '@bsv/sdk'
 import type { IncomingPayment, PaymentParams } from '@bsv/message-box-client'
 import { withPortableCreateActionResults } from './walletCompatibility'
+import { paymentTransport } from './reviewedTransport'
 import { platformCharge } from './paymentCosts'
 import { hasCredit } from './walletCredit'
 import { AlreadyReceived, CreditCheckFailed, InboxUnavailable, insufficientFunds, SendUnavailable, WalletNetworkError } from './paymentReview'
 
-const wallet = withPortableCreateActionResults(new WalletClient())
+const client = new WalletClient()
+const wallet = withPortableCreateActionResults(client)
 let operationWallet: WalletInterface | undefined
 let operationBusy = false
 class WalletSessionUnavailable extends WalletNetworkError {}
@@ -26,12 +28,12 @@ const staging = constants.networkPreset === 'teratestnet'
 const pinnedRelay = staging ? constants.messageboxURL : undefined
 const ttnCheckpoint = '0000000091e740059e6b2fa8f44fb2f1c71a05ab16e54ed5d65a139c98c8ec45'
 
-async function bindReviewedWallet(identityKey: string): Promise<WalletInterface> {
-  const bind = Reflect.get(wallet, 'bindSession')
+async function bindReviewedWallet(identityKey: string, selected = client): Promise<WalletInterface> {
+  const bind = Reflect.get(selected, 'bindSession')
   const unsupported = 'Open an updated wallet, reconnect, and review this payment again. Your wallet needs support for keeping a payment on the profile you approve.'
   if (typeof bind !== 'function') throw new WalletNetworkError(unsupported)
   try {
-    const scoped = await Reflect.apply(bind, wallet, [{ identityKey, network: staging ? 'testnet' : 'mainnet' }]) as WalletInterface
+    const scoped = await Reflect.apply(bind, selected, [{ identityKey, network: staging ? 'testnet' : 'mainnet' }]) as WalletInterface
     // TTN and ordinary testnet share a name. Check the frozen scoped profile.
     await checkWalletNetwork(scoped)
     return withPortableCreateActionResults(scoped)
@@ -327,7 +329,7 @@ async function withReviewedWallet(
 
   let scoped: WalletInterface
   try {
-    scoped = await bindReviewedWallet(reviewed)
+    scoped = await bindReviewedWallet(reviewed, paymentTransport(client))
     operationWallet = scoped
   } catch (error) {
     operationBusy = false
