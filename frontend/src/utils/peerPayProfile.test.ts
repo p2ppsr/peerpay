@@ -27,7 +27,8 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected remote request')))
   let identity = first
   let testnet = false
-  restoreSession = installWalletSession(() => ({ identityKey: identity, network: testnet ? 'testnet' : 'mainnet' })).restore
+  let generation = 0
+  restoreSession = installWalletSession(() => ({ identityKey: identity, network: testnet ? 'testnet' : 'mainnet', generation })).restore
   let derived = 0
   let finalRead = false
   const switchAt = (point: string) => { if (point === change) identity = second }
@@ -83,7 +84,11 @@ async function fixture(url: string, change: 'route' | 'derive' | 'fee' | 'propos
     }
     throw new Error('Unexpected payment')
   }
-  return { create, sign, abort, live, http, proposals, run, send: () => sendPayment(payment) }
+  return {
+    create, sign, abort, live, http, proposals, run,
+    send: (amount: number) => sendPayment({ ...payment, amount }),
+    renewSession: () => { generation++ }
+  }
 }
 
 it.each([
@@ -195,16 +200,22 @@ for (const kind of ['send', 'return'] as const) {
 // notice must use the wallet that funded its transaction and never authorize
 // another payment, even if the relay rejects that notice.
 it('keeps each hosted fee notice with its funding session and the original payment', async () => {
-  const { live, http, create, sign, send } = await fixture(hosted, 'never')
+  const { live, http, create, sign, send, renewSession } = await fixture(hosted, 'never')
   live.mockResolvedValue({ status: 'success', messageId: 'fixture' })
   http.mockRejectedValue(new Error('Notice declined by fixture relay'))
-  await send()
-  await send()
+  await send(5000)
+  renewSession()
+  await send(7000)
   expect(create).toHaveBeenCalledTimes(2)
   expect(sign).toHaveBeenCalledTimes(2)
   expect(live).toHaveBeenCalledTimes(2)
   expect(http).toHaveBeenCalledTimes(2)
-  expect(http.mock.contexts[0]).not.toBe(http.mock.contexts[1])
+  // On first identity lookup only the second funding session is still valid.
+  const [previous, current] = http.mock.contexts
+  if (!(previous instanceof MessageBoxClient && current instanceof MessageBoxClient)) throw new Error('Missing notice clients')
+  await expect(previous.getIdentityKey()).rejects.toThrow()
+  await expect(current.getIdentityKey()).resolves.toBe(first)
+  const ids = new Set<string>()
   for (const [index, [notice]] of http.mock.calls.entries()) {
     const [delivery] = live.mock.calls[index]
     expect(delivery.recipient).toBe(second)
@@ -213,8 +224,10 @@ it('keeps each hosted fee notice with its funding session and the original payme
     expect(notice.maximumPayment).toBe(0)
     const paymentToken = decodePeerPayBody(delivery.body)
     const feeToken = decodePeerPayBody(notice.body)
-    expect(paymentToken).toMatchObject({ amount: 5000, outputIndex: 0 })
+    expect(paymentToken).toMatchObject({ amount: [5000, 7000][index], outputIndex: 0 })
     expect(feeToken).toMatchObject({ amount: 103301, outputIndex: 1 })
     expect(feeToken.transaction).toEqual(paymentToken.transaction)
+    ids.add(Transaction.fromAtomicBEEF(paymentToken.transaction).id('hex'))
   }
+  expect(ids.size).toBe(2)
 })
