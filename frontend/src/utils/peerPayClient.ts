@@ -278,10 +278,18 @@ function proposalError(error: object): object {
   const only = (...extra: string[]) => Reflect.ownKeys(error).every(key =>
     typeof key === 'string' && (fields.includes(key) || extra.includes(key)))
   const plain = Object.getPrototypeOf(error) === Error.prototype && (!name || name.value === 'Error')
+  if (code === 'WALLET_SESSION_CHANGED') {
+    if (!only() || (name && name.value !== 'Error' && name.value !== 'WalletSessionError')) {
+      return new Error('Check the original wallet for this payment.')
+    }
+    return error
+  }
   if (code === 7 || name?.value === 'WERR_INSUFFICIENT_FUNDS' || code === 'WERR_INSUFFICIENT_FUNDS') {
     const total = own('totalSatoshisNeeded')?.value
     const more = own('moreSatoshisNeeded')?.value
-    const typed = error instanceof WERR_INSUFFICIENT_FUNDS && code === 7 && own('isError')?.value === true &&
+    const knownName = name?.value === 'WERR_INSUFFICIENT_FUNDS' ||
+      (typeof name?.value === 'string' && /^[a-zA-Z_$][a-zA-Z_$0-9]{0,3}$/.test(name.value))
+    const typed = knownName && error instanceof WERR_INSUFFICIENT_FUNDS && code === 7 && own('isError')?.value === true &&
       only('isError', 'totalSatoshisNeeded', 'moreSatoshisNeeded') &&
       Number.isSafeInteger(total) && Number.isSafeInteger(more) && more > 0 && more <= total && total <= 21e14
     if (typed || (plain && only() && (code === 7 || code === 'WERR_INSUFFICIENT_FUNDS'))) {
@@ -315,6 +323,17 @@ async function withReviewedWallet(
   let requested = false
   let blocked: WalletNetworkError | undefined
 
+  function classify(error: object, preparation = false) {
+    const failure = proposalError(error)
+    const code = Object.getOwnPropertyDescriptor(failure, 'code')?.value
+    if (code === 'WALLET_SESSION_CHANGED') {
+      blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
+    } else if (preparation && code === 'WERR_INSUFFICIENT_FUNDS') {
+      blocked = new WalletNetworkError(insufficientFunds)
+    }
+    return failure
+  }
+
   async function verify() {
     try {
       await checkWalletForPayment(reviewed)
@@ -347,12 +366,8 @@ async function withReviewedWallet(
           requested = true
           try { return await Reflect.apply(method, target, args) }
           catch (error) {
-            if (firstCreate && error != null && typeof error === 'object') {
-              if (Object.getOwnPropertyDescriptor(error, 'code')?.value === 'WALLET_SESSION_CHANGED') {
-                blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
-              } else if (unsigned) {
-                throw proposalError(error)
-              }
+            if (firstCreate && unsigned && error != null && typeof error === 'object') {
+              throw classify(error)
             }
             throw error
           }
@@ -364,15 +379,7 @@ async function withReviewedWallet(
         try { return await Reflect.apply(value, target, args) }
         catch (error) {
           if (!requested && error != null && typeof error === 'object') {
-            if (Object.getOwnPropertyDescriptor(error, 'code')?.value === 'WALLET_SESSION_CHANGED') {
-              blocked = new WalletNetworkError('Wallet profile changed. Reconnect and review this payment again.')
-            } else if (name === 'getPublicKey' || name === 'createHmac') {
-              const failure = proposalError(error)
-              if (Object.getOwnPropertyDescriptor(failure, 'code')?.value === 'WERR_INSUFFICIENT_FUNDS') {
-                blocked = new WalletNetworkError(insufficientFunds)
-              }
-              throw failure
-            }
+            throw classify(error, name === 'getPublicKey' || name === 'createHmac')
           }
           throw error
         }
